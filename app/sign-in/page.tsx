@@ -2,8 +2,12 @@ import { redirect } from 'next/navigation'
 import { getSession } from '@/lib/github-identity'
 import { GithubSignIn } from '@/components/github-sign-in'
 
-export default async function SignInPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  const [session, { error }] = await Promise.all([getSession(), searchParams])
+export default async function SignInPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string; start?: string }>
+}) {
+  const [session, { error, start }] = await Promise.all([getSession(), searchParams])
   if (session?.user && !error) redirect('/apps')
 
   return (
@@ -20,7 +24,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
           Your GitHub session expired or is missing. Sign in again.
         </p>
       )}
-      <GithubSignIn />
+      <GithubSignIn autoStart={start === '1' && !error} />
     </main>
   )
 }
