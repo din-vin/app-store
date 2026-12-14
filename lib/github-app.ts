@@ -71,6 +71,8 @@ export class GithubApiError extends Error {
 export const WORKFLOW_REF_SHAPE = /^[^/@\s]+\/[^/@\s]+\/.+@.+$/
 const REPO_NAME = /^[A-Za-z0-9_.-]+$/
 const ACCOUNT_GLOB = /^[A-Za-z0-9*-]+$/
+const MAX_ACCOUNT_GLOBS = 20
+const MAX_ACCOUNT_GLOB_LENGTH = 64
 
 export function asPermissions(value: unknown, field: string): Permissions {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) {
@@ -109,9 +111,14 @@ export function asInstallations(value: unknown, field: string): InstallationFilt
     throw new ConfigError(`${field} must be "own", "*", or a non-empty list of account globs`)
   }
   if (value.length === 1 && value[0] === '*') return '*'
+  if (value.length > MAX_ACCOUNT_GLOBS) {
+    throw new ConfigError(`${field} allows at most ${MAX_ACCOUNT_GLOBS} account globs`)
+  }
   for (const pattern of value) {
-    if (typeof pattern !== 'string' || !ACCOUNT_GLOB.test(pattern)) {
-      throw new ConfigError(`${field} contains an invalid account glob (letters, digits, "-", and *)`)
+    if (typeof pattern !== 'string' || pattern.length > MAX_ACCOUNT_GLOB_LENGTH || !ACCOUNT_GLOB.test(pattern)) {
+      throw new ConfigError(
+        `${field} contains an invalid account glob (up to ${MAX_ACCOUNT_GLOB_LENGTH} of letters, digits, "-", and *)`,
+      )
     }
   }
   return value
@@ -390,12 +397,35 @@ export function listedInstallation(appId: string, installation: Installation): L
   }
 }
 
-const escapeGlob = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
-/** `*` matches any run of characters. Comparison is case-insensitive, like GitHub logins. */
+/**
+ * `*` matches any run of characters. One forward pass, no regex, so a glob cannot
+ * backtrack. Comparison is case-insensitive, like GitHub logins.
+ */
 function matchesAccountGlob(login: string, pattern: string): boolean {
-  const body = pattern.toLowerCase().split('*').map(escapeGlob).join('.*')
-  return new RegExp(`^${body}$`).test(login.toLowerCase())
+  const text = login.toLowerCase()
+  const glob = pattern.toLowerCase()
+  let textIndex = 0
+  let globIndex = 0
+  let star = -1
+  let mark = 0
+  while (textIndex < text.length) {
+    if (globIndex < glob.length && glob[globIndex] === text[textIndex]) {
+      textIndex++
+      globIndex++
+    } else if (globIndex < glob.length && glob[globIndex] === '*') {
+      star = globIndex
+      mark = textIndex
+      globIndex++
+    } else if (star !== -1) {
+      globIndex = star + 1
+      mark++
+      textIndex = mark
+    } else {
+      return false
+    }
+  }
+  while (globIndex < glob.length && glob[globIndex] === '*') globIndex++
+  return globIndex === glob.length
 }
 
 function accountAllowed(filter: InstallationFilter, login: string, callerRepository: string): boolean {
