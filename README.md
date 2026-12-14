@@ -179,24 +179,14 @@ const { data: issue } = await octokit.rest.issues.create({
 console.log(`Created ${issue.html_url}`)
 ```
 
-## Proxy API
-
-The service can also forward requests for you without ever handing out a GitHub token:
-
-```
-https://github-app-manager.vercel.app/api/<appId>/<github-api-path>
-Authorization: Bearer <GitHub Actions OIDC token>
-```
-
-Point Octokit's `baseUrl` at `/api/<appId>` and use the OIDC token as auth. The same workflow rules apply.
-
-### Notes
+## Notes
 
 - **Token lifetime:** installation tokens last up to one hour (see `expires-in`). Exchange a new one in each job rather than sharing one across a workflow.
 - **Permissions:** the token only has the permissions configured on the matching workflow rule. A call that needs more fails with GitHub's usual `403`/`404`.
 - **Repositories:** the token can only reach the repositories listed on the matching workflow rule (`["*"]` means every repository in the installation).
 - **Using the actions from other repositories:** `uses: din-vin/github-token…@main` works from any repository only if this repository is public. If it's private, allow access under **Settings → Actions → General → Access**, or copy the inline step instead. Pin to a tag or commit SHA rather than `@main` for stable workflows.
-- **Debugging:** every response includes an `x-trace-id` header. Include it when reporting a failed call.
+- **Calling GitHub:** the service only issues tokens. Requests go straight from the workflow to `https://api.github.com` with the issued token; nothing is forwarded through this service.
+- **Debugging:** every token endpoint response includes an `x-trace-id` header. Include it when reporting a failed exchange.
 
 ## Development
 

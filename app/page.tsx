@@ -23,20 +23,33 @@ const configExample = `GITHUB_APPS='{
     }
   }
 }'
-OIDC_AUDIENCE=https://your-proxy.vercel.app
+OIDC_AUDIENCE=https://github-app-manager.vercel.app
 GITHUB_APP_123456_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----\\n..."
 GITHUB_APP_789012_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----\\n..."`
+
+const exchangeExample = `POST /api/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn:ietf:params:oauth:grant-type:token-exchange
+&subject_token=<GitHub Actions OIDC token>
+&subject_token_type=urn:ietf:params:oauth:token-type:id_token
+&requested_token_type=urn:ietf:params:oauth:token-type:access_token
+&audience=123456`
 
 const workflowExample = `permissions:
   id-token: write
 
 steps:
+  - name: Get app token
+    id: app
+    uses: din-vin/github-token@main
+    with:
+      audience: "123456"
+
   - name: Call GitHub as app 123456
-    run: |
-      OIDC=$(curl -sH "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \\
-        "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://your-proxy.vercel.app" | jq -r .value)
-      curl -H "Authorization: Bearer $OIDC" \\
-        https://your-proxy.vercel.app/api/123456/repos/acme/infra/issues`
+    run: gh issue list --repo acme/infra
+    env:
+      GH_TOKEN: \${{ steps.app.outputs.access-token }}`
 
 const options = [
   [
@@ -54,15 +67,20 @@ export default function Page() {
   return (
     <main className="mx-auto flex max-w-3xl flex-col gap-10 px-6 py-16 text-foreground">
       <header className="flex flex-col gap-3">
-        <p className="font-mono text-sm text-muted-foreground">/api/:appId/*</p>
-        <h1 className="text-balance text-3xl font-semibold tracking-tight">GitHub OIDC App Proxy</h1>
+        <p className="font-mono text-sm text-muted-foreground">POST /api/token</p>
+        <h1 className="text-balance text-3xl font-semibold tracking-tight">GitHub App Token Exchange</h1>
         <p className="text-pretty leading-relaxed text-muted-foreground">
-          Workflows authenticate with their GitHub Actions OIDC token. If the token&apos;s{' '}
-          <code className="font-mono">job_workflow_ref</code> matches a rule for the requested app, the request is
-          forwarded to <code className="font-mono">api.github.com</code> with an installation token limited to that
-          rule&apos;s repositories and permissions.
+          Workflows exchange their GitHub Actions OIDC token for a GitHub App installation token. If the token&apos;s{' '}
+          <code className="font-mono">job_workflow_ref</code> matches a rule for the requested app, the service
+          returns an installation token limited to that rule&apos;s repositories and permissions. The workflow then
+          calls <code className="font-mono">api.github.com</code> directly with it.
         </p>
       </header>
+
+      <section className="flex flex-col gap-3">
+        <h2 className="text-lg font-semibold">Token exchange (RFC 8693)</h2>
+        <CodeBlock code={exchangeExample} label="Request" />
+      </section>
 
       <section className="flex flex-col gap-3">
         <h2 className="text-lg font-semibold">Configuration</h2>

@@ -42,7 +42,7 @@ export default async function AppConfigPage({
           <div className="flex flex-col gap-1">
             <h1 className="text-2xl font-semibold tracking-tight">{app.name}</h1>
             <p className="font-mono text-xs text-muted-foreground">
-              {app.ownerLogin} &middot; app {app.appId} &middot; proxy /api/{app.appId}/*
+              {app.ownerLogin} &middot; app {app.appId} &middot; token audience {app.appId}
             </p>
           </div>
           <div className="flex gap-4 text-sm">
