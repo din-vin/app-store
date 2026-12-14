@@ -60,11 +60,13 @@ function getVerifier(issuer: string, audience: string): MiddlewareHandler {
  * Verifies a GitHub Actions OIDC token against the configured issuer.
  * `resolveAudience` lets each app require its own `aud`.
  */
-export const githubOidcAuth = (resolveAudience: (appId: string | undefined, envVars: ProxyEnv) => string | undefined) =>
+export const githubOidcAuth = (
+  resolveAudience: (appId: string | undefined, envVars: ProxyEnv, request: Request) => string | undefined,
+) =>
   createMiddleware<{ Variables: { jwtPayload: GithubOidcClaims } }>(async (c, next) => {
     const envVars = env<ProxyEnv>(c)
     const issuer = (envVars.OIDC_ISSUER || DEFAULT_GITHUB_OIDC_ISSUER).replace(/\/+$/, '')
-    const audience = resolveAudience(c.req.param('appId'), envVars)
+    const audience = resolveAudience(c.req.param('appId'), envVars, c.req.raw)
     if (!audience) {
       throw new HTTPException(500, { message: 'OIDC audience is not configured' })
     }

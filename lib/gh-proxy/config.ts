@@ -36,10 +36,10 @@ export type AppConfig = {
 
 export class ConfigError extends Error {}
 
-const WORKFLOW_REF_SHAPE = /^[^/@\s]+\/[^/@\s]+\/.+@.+$/
+export const WORKFLOW_REF_SHAPE = /^[^/@\s]+\/[^/@\s]+\/.+@.+$/
 const REPO_NAME = /^[A-Za-z0-9_.-]+$/
 
-function asPermissions(value: unknown, field: string): Permissions {
+export function asPermissions(value: unknown, field: string): Permissions {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) {
     throw new ConfigError(`${field} must be a non-empty object`)
   }
@@ -52,7 +52,7 @@ function asPermissions(value: unknown, field: string): Permissions {
   return value as Permissions
 }
 
-function asRepositories(value: unknown, field: string): '*' | string[] {
+export function asRepositories(value: unknown, field: string): '*' | string[] {
   if (!Array.isArray(value) || value.length === 0) {
     throw new ConfigError(`${field} must be ["*"] or a non-empty array of repository names`)
   }

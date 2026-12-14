@@ -2,7 +2,9 @@ import { Hono } from 'hono'
 import { env } from 'hono/adapter'
 import { proxy } from 'hono/proxy'
 import { HTTPException } from 'hono/http-exception'
-import { ConfigError, GITHUB_API_ORIGIN, getPrivateKey, loadApps, type ProxyEnv } from './config'
+import { ConfigError, GITHUB_API_ORIGIN, loadApps, type ProxyEnv } from './config'
+import { resolveApp } from './store'
+import { baseUrlFromHeaders } from '@/lib/base-url'
 import { githubOidcAuth, type GithubOidcClaims } from './oidc'
 import { getInstallationToken } from './github-app'
 import { authorize } from './authorize'
@@ -18,9 +20,10 @@ app.get('/health', (c) => c.json({ ok: true }))
 const appRoutes = new Hono<AppEnv>()
 
 appRoutes.use(
-  githubOidcAuth((appId, envVars) => {
-    const config = appId ? loadApps(envVars).get(appId) : undefined
-    return config?.audience ?? envVars.OIDC_AUDIENCE
+  githubOidcAuth((appId, envVars, request) => {
+    const config = appId && envVars.GITHUB_APPS ? loadApps(envVars).get(appId) : undefined
+    // Default audience: this service's public URL.
+    return config?.audience ?? envVars.OIDC_AUDIENCE ?? baseUrlFromHeaders(request.headers)
   }),
 )
 
@@ -28,11 +31,12 @@ appRoutes.all('/*', async (c) => {
   const envVars = env<ProxyEnv>(c)
   const appId = c.req.param('appId') ?? ''
   const claims = c.get('jwtPayload')
-  const appConfig = loadApps(envVars).get(appId)
+  const resolved = await resolveApp(appId, envVars)
 
-  if (!appConfig) {
+  if (!resolved) {
     return c.json({ error: 'Unknown GitHub App' }, 403)
   }
+  const appConfig = resolved.config
   const decision = authorize(appConfig, claims)
   if (!decision.ok) {
     console.warn('[gh-proxy] denied', {
@@ -44,7 +48,7 @@ appRoutes.all('/*', async (c) => {
     return c.json({ error: decision.reason }, 403)
   }
 
-  const token = await getInstallationToken(appConfig, getPrivateKey(envVars, appId), claims.repository, decision.grant)
+  const token = await getInstallationToken(appConfig, resolved.privateKey, claims.repository, decision.grant)
 
   const incoming = new URL(c.req.url)
   const prefix = `/api/${appId}`

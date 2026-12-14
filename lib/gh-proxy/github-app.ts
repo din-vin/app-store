@@ -20,7 +20,7 @@ function toPkcs8(appId: string, pem: string): string {
   return converted
 }
 
-async function createAppJwt(appId: string, privateKeyPem: string): Promise<string> {
+export async function createAppJwt(appId: string, privateKeyPem: string): Promise<string> {
   const now = Math.floor(Date.now() / 1000)
   return sign({ iat: now - 60, exp: now + 9 * 60, iss: appId }, toPkcs8(appId, privateKeyPem), 'RS256')
 }
