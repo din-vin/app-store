@@ -67,10 +67,18 @@ export function canManageOwner(identity: GithubIdentity, ownerLogin: string): bo
   return identity.login.toLowerCase() === owner || identity.adminOrgs.some((org) => org.toLowerCase() === owner)
 }
 
+/**
+ * The creator keeps access after transferring the app to an org: sign-in uses a GitHub App
+ * user token, which only reveals org admin membership when that app has Members: read on the org.
+ */
+export function canManageApp(identity: GithubIdentity, app: { ownerLogin: string; createdBy: string | null }) {
+  return app.createdBy === identity.userId || canManageOwner(identity, app.ownerLogin)
+}
+
 export async function listManagedApps(identity: GithubIdentity) {
   const stored = await db.select().from(githubApps).orderBy(githubApps.createdAt)
   const apps = await Promise.all(stored.map(syncAppOwner))
-  return apps.filter((app) => canManageOwner(identity, app.ownerLogin))
+  return apps.filter((app) => canManageApp(identity, app))
 }
 
 /** 404s unless the signed-in user administers the app's owner account. */
@@ -79,6 +87,6 @@ export async function requireManagedApp(appId: string) {
   const identity = await getGithubIdentity()
   const [stored] = await db.select().from(githubApps).where(eq(githubApps.appId, appId))
   const app = stored && (await syncAppOwner(stored))
-  if (!app || !canManageOwner(identity, app.ownerLogin)) notFound()
+  if (!app || !canManageApp(identity, app)) notFound()
   return { identity, app }
 }
