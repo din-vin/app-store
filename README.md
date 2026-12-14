@@ -29,7 +29,7 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 | `requested_token_type` | no | `urn:ietf:params:oauth:token-type:access_token` |
 | `audience` | no | This token service (the OIDC token's `aud`). If sent, it must match. |
 | `app_id` | yes | The GitHub App ID. |
-| `installation_id` | no | Installation to issue the token for. Defaults to the app's configured `installationId` / `installationOwner`, else the installation on the calling repository. |
+| `installation_id` | no | Installation to issue the token for. Allowed when it is the app's pinned installation, or the installation on the calling repository's account. Another account's installation id is rejected. |
 
 A JSON body with the same fields also works.
 
@@ -49,7 +49,7 @@ Errors use the OAuth error format, for example `{"error": "access_denied", "erro
 
 ### List installations
 
-Both endpoints authenticate with the workflow's OIDC token as a Bearer token. The same workflow-rule checks as the token exchange apply, and an app's pinned `installationId` or `installationOwner` limits its list. No app JWT is ever handed out.
+Both endpoints authenticate with the workflow's OIDC token as a Bearer token. The same workflow-rule checks as the token exchange apply. Each returns a flat list of `{ app_id, installation_id }` for every app the workflow is allowed to use. An env-configured `installationId` or `installationOwner` narrows that app's rows. Listing an installation does not grant a token for it. No app JWT is ever handed out.
 
 #### All apps
 
@@ -58,7 +58,7 @@ GET https://github-app-manager.vercel.app/api/installations
 Authorization: Bearer <GitHub Actions OIDC token>
 ```
 
-Returns every installation, across all configured apps, that the workflow may request a token for. Apps whose rules don't match the workflow are left out, and so are apps with their own audience configured. Each entry carries the `app_id` and `installation_id` the token exchange needs:
+Returns one flat row per installation, across every app whose workflow rule allows this caller. Apps whose rules don't match are left out, and so are apps with their own audience configured. Each row is `app_id` and `installation_id`:
 
 ```json
 [
@@ -74,11 +74,11 @@ GET https://github-app-manager.vercel.app/api/apps/<app_id>/installations
 Authorization: Bearer <GitHub Actions OIDC token>
 ```
 
-Returns that app's installations in GitHub's shape. Errors use the same OAuth error format as the token exchange.
+Returns that app's installations in the same flat shape. Errors use the same OAuth error format as the token exchange.
 
 ```json
 [
-  { "id": 4567, "account": { "login": "acme", "type": "Organization" }, "repository_selection": "all", "permissions": { "contents": "read" } }
+  { "app_id": "123456", "installation_id": 4567, "account": { "login": "acme", "type": "Organization" }, "repository_selection": "all", "permissions": { "contents": "read" } }
 ]
 ```
 
