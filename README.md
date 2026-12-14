@@ -49,7 +49,7 @@ Errors use the OAuth error format, for example `{"error": "access_denied", "erro
 
 ### List installations
 
-Both endpoints authenticate with the workflow's OIDC token as a Bearer token. The same workflow-rule checks as the token exchange apply, and an app's pinned `installationId` or `installationOwner` limits its list. No app JWT is ever handed out.
+Both endpoints authenticate with the workflow's OIDC token as a Bearer token. The same workflow-rule checks as the token exchange apply. Apps registered in the dashboard list every installation; an env-configured app's pinned `installationId` or `installationOwner` limits its list. No app JWT is ever handed out.
 
 #### All apps
 

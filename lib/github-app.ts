@@ -191,7 +191,7 @@ export async function resolveApp(appId: string, env: ProxyEnv): Promise<Resolved
   if (app) {
     const rules = await db.select().from(workflowRules).where(eq(workflowRules.appId, appId))
     return {
-      config: { appId, installationOwner: app.ownerLogin, workflows: rules.map(toWorkflowRule) },
+      config: { appId, workflows: rules.map(toWorkflowRule) },
       privateKey: decryptSecret(app.privateKeyEnc, secretContext(appId, 'private_key')),
     }
   }
@@ -222,7 +222,7 @@ export async function loadAllApps(env: ProxyEnv): Promise<LazyResolvedApp[]> {
   const apps = new Map<string, LazyResolvedApp>()
   for (const app of appRows) {
     apps.set(app.appId, {
-      config: { appId: app.appId, installationOwner: app.ownerLogin, workflows: rulesByApp.get(app.appId) ?? [] },
+      config: { appId: app.appId, workflows: rulesByApp.get(app.appId) ?? [] },
       loadPrivateKey: () => decryptSecret(app.privateKeyEnc, secretContext(app.appId, 'private_key')),
     })
   }
