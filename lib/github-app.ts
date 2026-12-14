@@ -184,13 +184,6 @@ function toWorkflowRule(row: typeof workflowRules.$inferSelect): WorkflowRule {
   }
 }
 
-export async function listAppIds(env: ProxyEnv): Promise<string[]> {
-  const rows = await db.select({ appId: githubApps.appId }).from(githubApps)
-  const ids = new Set(rows.map((row) => row.appId))
-  if (env.GITHUB_APPS) for (const id of loadApps(env).keys()) ids.add(id)
-  return [...ids].sort((a, b) => Number(a) - Number(b))
-}
-
 export async function resolveApp(appId: string, env: ProxyEnv): Promise<ResolvedApp | undefined> {
   if (!/^\d+$/.test(appId)) return undefined
 
@@ -208,6 +201,37 @@ export async function resolveApp(appId: string, env: ProxyEnv): Promise<Resolved
     if (config) return { config, privateKey: getPrivateKey(env, appId) }
   }
   return undefined
+}
+
+export type LazyResolvedApp = { config: AppConfig; loadPrivateKey: () => string }
+
+/**
+ * Every configured app in a fixed two queries regardless of app count. Private keys are
+ * decrypted only on demand, so callers can authorize first and skip work for denied apps.
+ */
+export async function loadAllApps(env: ProxyEnv): Promise<LazyResolvedApp[]> {
+  const [appRows, ruleRows] = await Promise.all([db.select().from(githubApps), db.select().from(workflowRules)])
+
+  const rulesByApp = new Map<string, WorkflowRule[]>()
+  for (const row of ruleRows) {
+    const list = rulesByApp.get(row.appId) ?? []
+    list.push(toWorkflowRule(row))
+    rulesByApp.set(row.appId, list)
+  }
+
+  const apps = new Map<string, LazyResolvedApp>()
+  for (const app of appRows) {
+    apps.set(app.appId, {
+      config: { appId: app.appId, installationOwner: app.ownerLogin, workflows: rulesByApp.get(app.appId) ?? [] },
+      loadPrivateKey: () => decryptSecret(app.privateKeyEnc, secretContext(app.appId, 'private_key')),
+    })
+  }
+  if (env.GITHUB_APPS) {
+    for (const [appId, config] of loadApps(env)) {
+      if (!apps.has(appId)) apps.set(appId, { config, loadPrivateKey: () => getPrivateKey(env, appId) })
+    }
+  }
+  return [...apps.values()].sort((a, b) => Number(a.config.appId) - Number(b.config.appId))
 }
 
 // ---------------------------------------------------------------------------

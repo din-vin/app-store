@@ -1,4 +1,4 @@
-import { listAppIds, listInstallations, resolveApp } from '@/lib/github-app'
+import { listInstallations, loadAllApps } from '@/lib/github-app'
 import { log, setSpanAttributes, withSpan } from '@/lib/telemetry'
 import {
   NO_STORE,
@@ -33,15 +33,19 @@ export const GET = withErrorHandling(async (req: Request) => {
   const claims = await verifyGithubOidcToken(token, env, audience)
   if (!claims) return oauthError(401, 'invalid_token', 'OIDC token is invalid, expired, or has the wrong audience')
 
-  const appIds = await listAppIds(env)
+  const authorized = (await loadAllApps(env)).filter(
+    ({ config }) =>
+      normalizeAudience(appAudience(req, env, config.appId)) === normalizeAudience(audience) &&
+      authorizeWorkflow(config, claims).ok,
+  )
+  setSpanAttributes({ 'gh_proxy.authorized_app_count': authorized.length })
+
   const perApp = await Promise.all(
-    appIds.map(async (appId) => {
-      if (normalizeAudience(appAudience(req, env, appId)) !== normalizeAudience(audience)) return []
-      const resolved = await resolveApp(appId, env)
-      if (!resolved || !authorizeWorkflow(resolved.config, claims).ok) return []
+    authorized.map(async ({ config, loadPrivateKey }) => {
+      const appId = config.appId
       try {
         const installations = await withSpan('gh_proxy.list_installations', { 'gh_proxy.app_id': appId }, () =>
-          listInstallations(resolved.config, resolved.privateKey),
+          listInstallations(config, loadPrivateKey()),
         )
         return installations.map((installation) => ({
           app_id: appId,
