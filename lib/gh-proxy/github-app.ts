@@ -78,6 +78,15 @@ export async function getInstallationToken(
   callerRepository: string,
   grant: TokenGrant,
 ): Promise<string> {
+  return (await getInstallationAccessToken(app, privateKeyPem, callerRepository, grant)).token
+}
+
+export async function getInstallationAccessToken(
+  app: AppConfig,
+  privateKeyPem: string,
+  callerRepository: string,
+  grant: TokenGrant,
+): Promise<{ token: string; expiresAt: number }> {
   const repositories = grant.repositories === '*' ? undefined : [...grant.repositories].sort()
   const cacheKeyBase = [
     app.appId,
@@ -87,7 +96,7 @@ export async function getInstallationToken(
   ].join(':')
 
   const hit = tokenCache.get(cacheKeyBase)
-  if (hit && hit.expiresAt - 60_000 > Date.now()) return hit.token
+  if (hit && hit.expiresAt - 60_000 > Date.now()) return hit
 
   const appJwt = await createAppJwt(app.appId, privateKeyPem)
   const installationId = await resolveInstallationId(app, appJwt, callerRepository)
@@ -100,6 +109,7 @@ export async function getInstallationToken(
     appJwt,
     { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } },
   )
-  tokenCache.set(cacheKeyBase, { token, expiresAt: new Date(expires_at).getTime() })
-  return token
+  const entry = { token, expiresAt: new Date(expires_at).getTime() }
+  tokenCache.set(cacheKeyBase, entry)
+  return entry
 }

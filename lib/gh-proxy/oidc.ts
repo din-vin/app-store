@@ -3,6 +3,7 @@ import { jwk } from 'hono/jwk'
 import { env } from 'hono/adapter'
 import { HTTPException } from 'hono/http-exception'
 import type { MiddlewareHandler } from 'hono'
+import { verifyWithJwks } from 'hono/utils/jwt/jwt'
 import { DEFAULT_GITHUB_OIDC_ISSUER, type ProxyEnv } from './config'
 
 export type GithubOidcClaims = {
@@ -56,6 +57,24 @@ function getVerifier(issuer: string, audience: string): MiddlewareHandler {
   return verifier
 }
 
+export function oidcIssuer(envVars: ProxyEnv): string {
+  return (envVars.OIDC_ISSUER || DEFAULT_GITHUB_OIDC_ISSUER).replace(/\/+$/, '')
+}
+
+/** Verifies a GitHub Actions OIDC token passed outside the Authorization header. */
+export async function verifyGithubOidcToken(
+  token: string,
+  issuer: string,
+  audience: string,
+): Promise<GithubOidcClaims> {
+  const payload = await verifyWithJwks(token, {
+    keys: await getJwks(issuer),
+    allowedAlgorithms: ['RS256'],
+    verification: { iss: issuer, aud: audience },
+  })
+  return payload as unknown as GithubOidcClaims
+}
+
 /**
  * Verifies a GitHub Actions OIDC token against the configured issuer.
  * `resolveAudience` lets each app require its own `aud`.
@@ -65,7 +84,7 @@ export const githubOidcAuth = (
 ) =>
   createMiddleware<{ Variables: { jwtPayload: GithubOidcClaims } }>(async (c, next) => {
     const envVars = env<ProxyEnv>(c)
-    const issuer = (envVars.OIDC_ISSUER || DEFAULT_GITHUB_OIDC_ISSUER).replace(/\/+$/, '')
+    const issuer = oidcIssuer(envVars)
     const audience = resolveAudience(c.req.param('appId'), envVars, c.req.raw)
     if (!audience) {
       throw new HTTPException(500, { message: 'OIDC audience is not configured' })

@@ -8,6 +8,7 @@ import { baseUrlFromHeaders } from '@/lib/base-url'
 import { githubOidcAuth, type GithubOidcClaims } from './oidc'
 import { getInstallationToken } from './github-app'
 import { authorize } from './authorize'
+import { tokenExchange } from './token-exchange'
 import { trace } from '@opentelemetry/api'
 import { currentTraceId, log, setSpanAttributes, withSpan } from '@/lib/telemetry'
 
@@ -24,6 +25,8 @@ app.use('*', async (c, next) => {
 })
 
 app.get('/health', (c) => c.json({ ok: true }))
+
+app.post('/token', tokenExchange)
 
 const appRoutes = new Hono<AppEnv>()
 

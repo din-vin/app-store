@@ -1,0 +1,50 @@
+name: GitHub App token exchange - gh CLI
+description: Exchange the workflow's OIDC token for a GitHub App token and run a shell script with it set as GH_TOKEN for that step only.
+author: din-vin
+
+branding:
+  icon: terminal
+  color: gray-dark
+
+inputs:
+  audience:
+    description: Target of the exchange. The numeric GitHub App ID shown in the GitHub App Manager dashboard.
+    required: true
+  run:
+    description: Bash script to run. `gh` is authenticated as the app through GH_TOKEN.
+    required: true
+  token-endpoint:
+    description: Token exchange endpoint.
+    required: false
+    default: https://github-app-manager.vercel.app/api/token
+  subject-token-audience:
+    description: '`aud` requested for the OIDC subject token. Defaults to the token endpoint origin.'
+    required: false
+    default: ''
+
+outputs:
+  scope:
+    description: Granted permissions, space-separated as `name:level`.
+    value: ${{ steps.exchange.outputs.scope }}
+
+runs:
+  using: composite
+  steps:
+    - id: exchange
+      shell: bash
+      env:
+        INPUT_AUDIENCE: ${{ inputs.audience }}
+        INPUT_TOKEN_ENDPOINT: ${{ inputs.token-endpoint }}
+        INPUT_SUBJECT_TOKEN_AUDIENCE: ${{ inputs.subject-token-audience }}
+      run: bash "$GITHUB_ACTION_PATH/../scripts/token-exchange.sh"
+
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ steps.exchange.outputs.access-token }}
+        INPUT_RUN: ${{ inputs.run }}
+      run: |
+        script=$(mktemp)
+        trap 'rm -f "$script"' EXIT
+        printf '%s\n' "$INPUT_RUN" > "$script"
+        unset INPUT_RUN
+        bash -eo pipefail "$script"

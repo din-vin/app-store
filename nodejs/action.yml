@@ -1,0 +1,53 @@
+name: GitHub App token exchange - Octokit
+description: Exchange the workflow's OIDC token for a GitHub App token and run a JavaScript snippet with an Octokit client authenticated as the app.
+author: din-vin
+
+branding:
+  icon: code
+  color: gray-dark
+
+inputs:
+  audience:
+    description: Target of the exchange. The numeric GitHub App ID shown in the GitHub App Manager dashboard.
+    required: true
+  run:
+    description: 'Async JavaScript body. `octokit` (also `github`), `context`, `core`, `exec`, `glob`, `io` and `require` are available, as in actions/github-script.'
+    required: true
+  result-encoding:
+    description: How the returned value is encoded in the `result` output, `json` or `string`.
+    required: false
+    default: json
+  token-endpoint:
+    description: Token exchange endpoint.
+    required: false
+    default: https://github-app-manager.vercel.app/api/token
+  subject-token-audience:
+    description: '`aud` requested for the OIDC subject token. Defaults to the token endpoint origin.'
+    required: false
+    default: ''
+
+outputs:
+  result:
+    description: Value returned by the script.
+    value: ${{ steps.script.outputs.result }}
+  scope:
+    description: Granted permissions, space-separated as `name:level`.
+    value: ${{ steps.exchange.outputs.scope }}
+
+runs:
+  using: composite
+  steps:
+    - id: exchange
+      shell: bash
+      env:
+        INPUT_AUDIENCE: ${{ inputs.audience }}
+        INPUT_TOKEN_ENDPOINT: ${{ inputs.token-endpoint }}
+        INPUT_SUBJECT_TOKEN_AUDIENCE: ${{ inputs.subject-token-audience }}
+      run: bash "$GITHUB_ACTION_PATH/../scripts/token-exchange.sh"
+
+    - id: script
+      uses: actions/github-script@v8
+      with:
+        github-token: ${{ steps.exchange.outputs.access-token }}
+        result-encoding: ${{ inputs.result-encoding }}
+        script: ${{ inputs.run }}

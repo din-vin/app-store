@@ -1,5 +1,5 @@
-name: GitHub App Manager login
-description: Get a token that calls the GitHub API as a GitHub App through GitHub App Manager, using the workflow's OIDC identity.
+name: GitHub App token exchange
+description: Exchange the workflow's OIDC token for a GitHub App installation access token (RFC 8693). The token is masked and returned as an output only.
 author: din-vin
 
 branding:
@@ -7,64 +7,36 @@ branding:
   color: gray-dark
 
 inputs:
-  app-id:
-    description: Numeric GitHub App ID shown in the GitHub App Manager dashboard.
-    required: true
-  url:
-    description: GitHub App Manager URL.
-    required: false
-    default: https://github-app-manager.vercel.app
   audience:
-    description: OIDC audience. Defaults to `url`; set it only if the app has its own audience configured.
+    description: Target of the exchange. The numeric GitHub App ID shown in the GitHub App Manager dashboard.
+    required: true
+  token-endpoint:
+    description: Token exchange endpoint.
+    required: false
+    default: https://github-app-manager.vercel.app/api/token
+  subject-token-audience:
+    description: '`aud` requested for the OIDC subject token. Defaults to the token endpoint origin; set it only if the app has its own audience configured.'
     required: false
     default: ''
-  export-env:
-    description: Also set GITHUB_APP_TOKEN and GITHUB_APP_API_URL for the rest of the job. GITHUB_TOKEN is never changed.
-    required: false
-    default: 'false'
 
 outputs:
-  token:
-    description: OIDC token to use as the GitHub token. Only valid against `api-url`.
-    value: ${{ steps.login.outputs.token }}
-  api-url:
-    description: Base URL for GitHub REST calls as the app (use as Octokit `baseUrl` or github-script `base-url`).
-    value: ${{ steps.login.outputs.api-url }}
+  access-token:
+    description: GitHub App installation access token (masked). Works directly against api.github.com.
+    value: ${{ steps.exchange.outputs.access-token }}
+  expires-in:
+    description: Seconds until the access token expires.
+    value: ${{ steps.exchange.outputs.expires-in }}
+  scope:
+    description: Granted permissions, space-separated as `name:level`.
+    value: ${{ steps.exchange.outputs.scope }}
 
 runs:
   using: composite
   steps:
-    - id: login
+    - id: exchange
       shell: bash
       env:
-        INPUT_APP_ID: ${{ inputs.app-id }}
-        INPUT_URL: ${{ inputs.url }}
         INPUT_AUDIENCE: ${{ inputs.audience }}
-        INPUT_EXPORT_ENV: ${{ inputs.export-env }}
-      run: |
-        set -euo pipefail
-        if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
-          echo "::error::No OIDC token available. Add 'permissions: id-token: write' to the job."
-          exit 1
-        fi
-        if ! [[ "$INPUT_APP_ID" =~ ^[0-9]+$ ]]; then
-          echo "::error::app-id must be the numeric GitHub App ID."
-          exit 1
-        fi
-        url="${INPUT_URL%/}"
-        audience="${INPUT_AUDIENCE:-$url}"
-        token=$(curl -fsS -G "$ACTIONS_ID_TOKEN_REQUEST_URL" \
-          --data-urlencode "audience=$audience" \
-          -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" | jq -r '.value')
-        if [ -z "$token" ] || [ "$token" = "null" ]; then
-          echo "::error::Failed to get an OIDC token."
-          exit 1
-        fi
-        echo "::add-mask::$token"
-        api_url="$url/api/$INPUT_APP_ID"
-        echo "token=$token" >> "$GITHUB_OUTPUT"
-        echo "api-url=$api_url" >> "$GITHUB_OUTPUT"
-        if [ "$INPUT_EXPORT_ENV" = "true" ]; then
-          echo "GITHUB_APP_TOKEN=$token" >> "$GITHUB_ENV"
-          echo "GITHUB_APP_API_URL=$api_url" >> "$GITHUB_ENV"
-        fi
+        INPUT_TOKEN_ENDPOINT: ${{ inputs.token-endpoint }}
+        INPUT_SUBJECT_TOKEN_AUDIENCE: ${{ inputs.subject-token-audience }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/token-exchange.sh"
