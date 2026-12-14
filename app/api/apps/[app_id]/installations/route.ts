@@ -27,7 +27,7 @@ export const GET = withErrorHandling(
 
     try {
       const installations = await withSpan('gh_proxy.list_installations', { 'gh_proxy.app_id': appId }, () =>
-        listInstallations(caller.config, caller.privateKey, caller.claims.repository_owner),
+        listInstallations(caller.config, caller.privateKey),
       )
       setSpanAttributes({ 'gh_proxy.decision': 'allow' })
       return Response.json(installations, { headers: NO_STORE })

@@ -322,23 +322,19 @@ function ownerOf(repository: string): string {
 }
 
 /**
- * An explicit installation or owner pin wins. Without one, a workflow may only use the
- * installation on its own account (the signed `repository_owner`), so a rule never
- * reaches into other accounts that happen to have installed a public app.
+ * Installing the app is the account's consent; which workflows may use it is decided by the
+ * workflow rules. An optional env-configured `installationId` / `installationOwner` pin narrows that.
  */
-function isInstallationAllowed(app: AppConfig, installation: Installation, callerOwner: string): boolean {
+function isInstallationAllowed(app: AppConfig, installation: Installation): boolean {
   if (app.installationId) return installation.id === app.installationId
-  const owner = app.installationOwner ?? callerOwner
-  if (!owner) return false
-  return installation.account?.login.toLowerCase() === owner.toLowerCase()
+  if (app.installationOwner) {
+    return installation.account?.login.toLowerCase() === app.installationOwner.toLowerCase()
+  }
+  return true
 }
 
 /** Installations of the app the caller may request tokens for (see `isInstallationAllowed`). */
-export async function listInstallations(
-  app: AppConfig,
-  privateKeyPem: string,
-  callerOwner: string,
-): Promise<Installation[]> {
+export async function listInstallations(app: AppConfig, privateKeyPem: string): Promise<Installation[]> {
   const appJwt = await createAppJwt(app.appId, privateKeyPem)
   const all: Installation[] = []
   for (let page = 1; page <= 10; page++) {
@@ -346,7 +342,7 @@ export async function listInstallations(
     all.push(...batch.map(toInstallation))
     if (batch.length < 100) break
   }
-  return all.filter((installation) => isInstallationAllowed(app, installation, callerOwner))
+  return all.filter((installation) => isInstallationAllowed(app, installation))
 }
 
 const installationCache = new Map<string, { installation: Installation; expiresAt: number }>()
@@ -359,7 +355,6 @@ async function verifyInstallationId(
   app: AppConfig,
   appJwt: string,
   installationId: number,
-  callerOwner: string,
 ): Promise<number> {
   const cacheKey = `${app.appId}:${installationId}`
   let installation = installationCache.get(cacheKey)
@@ -368,7 +363,7 @@ async function verifyInstallationId(
     installation = { installation: fetched, expiresAt: Date.now() + 10 * 60 * 1000 }
     installationCache.set(cacheKey, installation)
   }
-  if (!isInstallationAllowed(app, installation.installation, callerOwner)) {
+  if (!isInstallationAllowed(app, installation.installation)) {
     throw new GithubApiError(403, 'Installation is not allowed for this app')
   }
   return installation.installation.id
@@ -411,7 +406,7 @@ export async function getInstallationAccessToken(
   const appJwt = await createAppJwt(app.appId, privateKeyPem)
   // Authorize the installation before any cache hit so a cached token never outlives a pin change.
   const installationId = requestedInstallationId
-    ? await verifyInstallationId(app, appJwt, requestedInstallationId, ownerOf(callerRepository))
+    ? await verifyInstallationId(app, appJwt, requestedInstallationId)
     : await resolveInstallationId(app, appJwt, callerRepository)
 
   const hit = tokenCache.get(cacheKeyBase)
