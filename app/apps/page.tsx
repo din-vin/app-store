@@ -36,6 +36,13 @@ export default async function AppsPage() {
         </Link>
       </div>
 
+      {!identity.orgAdminVerified && (
+        <p role="status" className="rounded-md border border-border p-3 text-sm text-muted-foreground">
+          GitHub did not confirm private organization admin access for this sign-in. Sign out and sign in again, and
+          allow organization access, to manage organization apps that are missing here.
+        </p>
+      )}
+
       {apps.length === 0 ? (
         <div className="flex flex-col gap-2 rounded-lg border border-dashed border-border p-8 text-center">
           <p className="font-medium">No apps yet</p>
