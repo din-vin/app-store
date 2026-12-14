@@ -1,5 +1,5 @@
 import 'server-only'
-import { AUTH0_GITHUB_CONNECTION } from '@/lib/auth'
+import { AUTH0_GITHUB_CONNECTION } from '@/lib/auth0'
 
 type ManagementToken = { value: string; expiresAt: number }
 

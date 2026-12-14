@@ -1,11 +1,10 @@
 import { cache } from 'react'
-import { headers } from 'next/headers'
 import { notFound, redirect } from 'next/navigation'
-import { and, eq } from 'drizzle-orm'
-import { auth } from '@/lib/auth'
+import { eq } from 'drizzle-orm'
+import { auth0 } from '@/lib/auth0'
 import { getGithubTokenForAuth0User } from '@/lib/auth0-management'
 import { db } from '@/lib/db'
-import { account, githubApps } from '@/lib/db/schema'
+import { githubApps } from '@/lib/db/schema'
 
 const GITHUB_HEADERS = {
   accept: 'application/vnd.github+json',
@@ -22,7 +21,7 @@ export async function githubGet<T>(path: string, token: string): Promise<T> {
   return res.json() as Promise<T>
 }
 
-export const getSession = cache(async () => auth.api.getSession({ headers: await headers() }))
+export const getSession = cache(async () => auth0.getSession())
 
 export type GithubIdentity = {
   userId: string
@@ -36,15 +35,11 @@ export type GithubIdentity = {
 export const getGithubIdentity = cache(async (): Promise<GithubIdentity> => {
   const session = await getSession()
   if (!session?.user) redirect('/sign-in')
+  const userId = session.user.sub
 
   let accessToken: string | undefined
   try {
-    const [auth0Account] = await db
-      .select({ accountId: account.accountId })
-      .from(account)
-      .where(and(eq(account.userId, session.user.id), eq(account.providerId, 'auth0')))
-      .limit(1)
-    if (auth0Account) accessToken = await getGithubTokenForAuth0User(auth0Account.accountId)
+    accessToken = await getGithubTokenForAuth0User(userId)
   } catch (error) {
     console.error('[setup] unable to load GitHub access token', error)
   }
@@ -59,7 +54,7 @@ export const getGithubIdentity = cache(async (): Promise<GithubIdentity> => {
   ])
 
   return {
-    userId: session.user.id,
+    userId,
     login: me.login,
     avatarUrl: me.avatar_url,
     adminOrgs: memberships.filter((m) => m.role === 'admin' && m.state === 'active').map((m) => m.organization.login),

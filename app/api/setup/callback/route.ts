@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { and, eq, gt } from 'drizzle-orm'
-import { auth } from '@/lib/auth'
+import { auth0 } from '@/lib/auth0'
 import { db } from '@/lib/db'
 import { githubApps, manifestStates } from '@/lib/db/schema'
 import { encryptSecret, secretContext } from '@/lib/crypto'
@@ -24,8 +24,9 @@ type ManifestConversion = {
 export async function GET(request: NextRequest) {
   const back = (error: string) => NextResponse.redirect(new URL(`/apps/new?error=${error}`, request.url))
 
-  const session = await auth.api.getSession({ headers: request.headers })
+  const session = await auth0.getSession()
   if (!session?.user) return NextResponse.redirect(new URL('/sign-in', request.url))
+  const userId = session.user.sub
 
   const code = request.nextUrl.searchParams.get('code') ?? ''
   const state = request.nextUrl.searchParams.get('state') ?? ''
@@ -37,7 +38,7 @@ export async function GET(request: NextRequest) {
     .where(
       and(
         eq(manifestStates.state, state),
-        eq(manifestStates.userId, session.user.id),
+        eq(manifestStates.userId, userId),
         gt(manifestStates.expiresAt, new Date()),
       ),
     )
@@ -79,7 +80,7 @@ export async function GET(request: NextRequest) {
     privateKeyEnc: encryptSecret(app.pem, secretContext(appId, 'private_key')),
     permissions: app.permissions,
     presets: pending.presets,
-    createdBy: session.user.id,
+    createdBy: userId,
   })
 
   return NextResponse.redirect(`${app.html_url}/installations/new`)
