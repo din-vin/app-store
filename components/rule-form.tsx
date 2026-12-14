@@ -6,9 +6,29 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import type { Permissions } from '@/lib/gh-proxy/config'
 import type { RuleState } from '@/app/apps/[appId]/actions'
+import { LEVEL_RANK, PRESETS, type Preset } from '@/lib/presets'
+
+type Level = Permissions[string]
 
 const LEVELS = ['read', 'write', 'admin'] as const
 const selectClass = 'h-8 rounded-md border border-input bg-background px-2 text-sm'
+
+/** Limits a preset to what the app itself was granted, dropping permissions it lacks. */
+function capPreset(preset: Preset, appPermissions: Permissions): Preset {
+  const permissions: Permissions = {}
+  for (const [name, level] of Object.entries(preset.permissions)) {
+    const max = appPermissions[name]
+    if (!max) continue
+    permissions[name] = LEVEL_RANK[level] > LEVEL_RANK[max] ? max : level
+  }
+  return { ...preset, permissions }
+}
+
+function isPresetApplied(preset: Preset, permissions: Permissions) {
+  return Object.entries(preset.permissions).every(
+    ([name, level]) => permissions[name] && LEVEL_RANK[permissions[name]] >= LEVEL_RANK[level],
+  )
+}
 
 type Props = {
   action: (prev: RuleState, formData: FormData) => Promise<RuleState>
@@ -19,7 +39,40 @@ type Props = {
 export function RuleForm({ action, appPermissions, defaults }: Props) {
   const [state, formAction, pending] = useActionState(action, {})
   const [scope, setScope] = useState(defaults.repositories === '*' ? 'all' : 'selected')
+  const [permissions, setPermissions] = useState<Permissions>(defaults.permissions)
   const permissionNames = Object.keys(appPermissions).sort()
+  const presets = PRESETS.map((p) => capPreset(p, appPermissions)).filter((p) => Object.keys(p.permissions).length > 0)
+
+  const setLevel = (name: string, level: string) =>
+    setPermissions((current) => {
+      const next = { ...current }
+      if (level) next[name] = level as Level
+      else delete next[name]
+      return next
+    })
+
+  const togglePreset = (preset: Preset, on: boolean) =>
+    setPermissions((current) => {
+      const next = { ...current }
+      if (on) {
+        for (const [name, level] of Object.entries(preset.permissions)) {
+          if (!next[name] || LEVEL_RANK[level] > LEVEL_RANK[next[name]]) next[name] = level
+        }
+        return next
+      }
+      // Fall back to whatever the other still-applied presets grant, so turning one off never strips them.
+      const remaining = presets.filter((p) => p.id !== preset.id && isPresetApplied(p, current))
+      for (const name of Object.keys(preset.permissions)) {
+        let level: Level | undefined
+        for (const p of remaining) {
+          const l = p.permissions[name]
+          if (l && (!level || LEVEL_RANK[l] > LEVEL_RANK[level])) level = l
+        }
+        if (level) next[name] = level
+        else delete next[name]
+      }
+      return next
+    })
 
   return (
     <form action={formAction} className="flex flex-col gap-5">
@@ -67,6 +120,32 @@ export function RuleForm({ action, appPermissions, defaults }: Props) {
         )}
       </fieldset>
 
+      {presets.length > 0 && (
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-2 text-sm font-medium">Presets</legend>
+          <div className="flex flex-wrap gap-2">
+            {presets.map((preset) => (
+              <label
+                key={preset.id}
+                title={preset.description}
+                className="flex cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm has-checked:border-foreground"
+              >
+                <input
+                  type="checkbox"
+                  checked={isPresetApplied(preset, permissions)}
+                  onChange={(e) => togglePreset(preset, e.target.checked)}
+                  className="size-4 accent-primary"
+                />
+                {preset.label}
+              </label>
+            ))}
+          </div>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Combine presets to prefill the permissions below, then adjust any of them individually.
+          </p>
+        </fieldset>
+      )}
+
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-2 text-sm font-medium">Token permissions</legend>
         <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
@@ -76,7 +155,12 @@ export function RuleForm({ action, appPermissions, defaults }: Props) {
             return (
               <label key={name} className="flex items-center justify-between gap-3 text-sm">
                 <span className="font-mono text-xs">{name}</span>
-                <select name={`perm:${name}`} defaultValue={defaults.permissions[name] ?? ''} className={selectClass}>
+                <select
+                  name={`perm:${name}`}
+                  value={permissions[name] ?? ''}
+                  onChange={(e) => setLevel(name, e.target.value)}
+                  className={selectClass}
+                >
                   <option value="">none</option>
                   {allowed.map((level) => (
                     <option key={level} value={level}>
