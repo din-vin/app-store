@@ -90,10 +90,10 @@ This repository provides four actions. All of them request the OIDC token and ca
 
 | Action | Use it to |
 | --- | --- |
-| `din-vin/github-token@main` | Get the app token as a masked step output. |
-| `din-vin/github-token/cli@main` | Run a shell script with `gh` authenticated as the app. |
-| `din-vin/github-token/nodejs@main` | Run JavaScript with an Octokit client authenticated as the app. |
-| `din-vin/github-token/installations@main` | Output the installations of every app the workflow may use (or one app), ready for a job matrix. |
+| `din-vin/github-token/actions/token@main` | Get the app token as a masked step output. |
+| `din-vin/github-token/actions/cli@main` | Run a shell script with `gh` authenticated as the app. |
+| `din-vin/github-token/actions/nodejs@main` | Run JavaScript with an Octokit client authenticated as the app. |
+| `din-vin/github-token/actions/installations@main` | Output the installations of every app the workflow may use (or one app), ready for a job matrix. |
 
 Each action runs the exchange inline in its own `action.yml`, with no shared scripts.
 
@@ -106,7 +106,7 @@ Common inputs:
 | `token-endpoint` | no | `https://github-app-manager.vercel.app/api/token` | Token exchange endpoint. |
 | `audience` | no | endpoint origin | `aud` for the OIDC token. Only set this if the app has its own audience configured. |
 
-### Exchange: `din-vin/github-token`
+### Exchange: `din-vin/github-token/actions/token`
 
 Outputs the token, masked in logs. It's only available where you reference it, so pass it to the steps that need it.
 
@@ -119,7 +119,7 @@ Outputs the token, masked in logs. It's only available where you reference it, s
 ```yaml
 - name: Get app token
   id: app
-  uses: din-vin/github-token@main
+  uses: din-vin/github-token/actions/token@main
   with:
     app-id: "123456"
 
@@ -131,12 +131,12 @@ Outputs the token, masked in logs. It's only available where you reference it, s
 
 To give every later step the app token, set it at the job level yourself, for example `echo "GH_TOKEN=${{ steps.app.outputs.access-token }}" >> "$GITHUB_ENV"`.
 
-### gh CLI: `din-vin/github-token/cli`
+### gh CLI: `din-vin/github-token/actions/cli`
 
 Runs `run` with `GH_TOKEN` set to the app token, for that step only.
 
 ```yaml
-- uses: din-vin/github-token/cli@main
+- uses: din-vin/github-token/actions/cli@main
   with:
     app-id: "123456"
     run: |
@@ -144,13 +144,13 @@ Runs `run` with `GH_TOKEN` set to the app token, for that step only.
       gh issue create --title "Opened by the app" --body "Hello"
 ```
 
-### Octokit: `din-vin/github-token/nodejs`
+### Octokit: `din-vin/github-token/actions/nodejs`
 
 Runs `run` through `actions/github-script` with an Octokit client authenticated as the app. `octokit` (also `github`), `context`, `core`, `exec`, `glob`, `io` and `require` are available. The returned value becomes the `result` output.
 
 ```yaml
 - id: repos
-  uses: din-vin/github-token/nodejs@main
+  uses: din-vin/github-token/actions/nodejs@main
   with:
     app-id: "123456"
     run: |
@@ -160,7 +160,7 @@ Runs `run` through `actions/github-script` with an Octokit client authenticated 
 - run: echo '${{ steps.repos.outputs.result }}'
 ```
 
-### Installations: `din-vin/github-token/installations`
+### Installations: `din-vin/github-token/actions/installations`
 
 Outputs the installations the workflow may get tokens for. Leave out `app-id` to list them across every app, or set it to list one app's. Every entry has the same shape, so it plugs straight into `matrix.include` and runs one job per installation:
 
@@ -175,7 +175,7 @@ jobs:
       count: ${{ steps.list.outputs.count }}
     steps:
       - id: list
-        uses: din-vin/github-token/installations@main
+        uses: din-vin/github-token/actions/installations@main
 
   per-installation:
     needs: installations
@@ -189,7 +189,7 @@ jobs:
         include: ${{ fromJSON(needs.installations.outputs.installations) }}
     name: ${{ matrix.account.login }} (app ${{ matrix.app_id }})
     steps:
-      - uses: din-vin/github-token/cli@main
+      - uses: din-vin/github-token/actions/cli@main
         with:
           app-id: ${{ matrix.app_id }}
           installation-id: ${{ matrix.installation_id }}
@@ -269,7 +269,7 @@ console.log(`Created ${issue.html_url}`)
 - **Token lifetime:** installation tokens last up to one hour (see `expires-in`). Exchange a new one in each job rather than sharing one across a workflow.
 - **Permissions:** the token only has the permissions configured on the matching workflow rule. A call that needs more fails with GitHub's usual `403`/`404`.
 - **Repositories:** the token can only reach the repositories listed on the matching workflow rule (`["*"]` means every repository in the installation).
-- **Using the actions from other repositories:** `uses: din-vin/github-token…@main` works from any repository only if this repository is public. If it's private, allow access under **Settings → Actions → General → Access**, or copy the inline step instead. Pin to a tag or commit SHA rather than `@main` for stable workflows.
+- **Using the actions from other repositories:** `uses: din-vin/github-token/actions/…@main` works from any repository only if this repository is public. If it's private, allow access under **Settings → Actions → General → Access**, or copy the inline step instead. Pin to a tag or commit SHA rather than `@main` for stable workflows.
 - **Calling GitHub:** the service only issues tokens. Requests go straight from the workflow to `https://api.github.com` with the issued token; nothing is forwarded through this service.
 - **Debugging:** every token endpoint response includes an `x-trace-id` header. Include it when reporting a failed exchange.
 
