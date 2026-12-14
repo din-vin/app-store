@@ -1,5 +1,8 @@
 import { betterAuth } from 'better-auth'
+import { auth0, genericOAuth } from 'better-auth/plugins/generic-oauth'
 import { pool } from '@/lib/db'
+
+export const AUTH0_GITHUB_CONNECTION = process.env.AUTH0_GITHUB_CONNECTION ?? 'github'
 
 export const auth = betterAuth({
   database: pool,
@@ -17,14 +20,21 @@ export const auth = betterAuth({
         : process.env.VERCEL_URL
           ? `https://${process.env.VERCEL_URL}`
           : undefined),
-  socialProviders: {
-    github: {
-      clientId: process.env.GITHUB_CLIENT_ID as string,
-      clientSecret: process.env.GITHUB_CLIENT_SECRET as string,
-      // read:org lets us check which organizations the user administers.
-      scope: ['read:org'],
-    },
-  },
+  plugins: [
+    genericOAuth({
+      config: [
+        {
+          ...auth0({
+            clientId: process.env.AUTH0_CLIENT_ID as string,
+            clientSecret: process.env.AUTH0_CLIENT_SECRET as string,
+            domain: process.env.AUTH0_DOMAIN as string,
+          }),
+          // Skip Auth0's login picker and go straight to the GitHub social connection.
+          authorizationUrlParams: { connection: AUTH0_GITHUB_CONNECTION },
+        },
+      ],
+    }),
+  ],
   trustedOrigins: [
     ...(process.env.NODE_ENV === 'development'
       ? [

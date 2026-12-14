@@ -6,7 +6,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const result = await auth.api.signInSocial({
-      body: { provider: 'github', callbackURL: '/apps' },
+      body: { provider: 'auth0', callbackURL: '/apps' },
       headers: request.headers,
       asResponse: true,
     })

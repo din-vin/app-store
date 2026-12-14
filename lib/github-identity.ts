@@ -3,6 +3,7 @@ import { headers } from 'next/headers'
 import { notFound, redirect } from 'next/navigation'
 import { and, eq } from 'drizzle-orm'
 import { auth } from '@/lib/auth'
+import { getGithubTokenForAuth0User } from '@/lib/auth0-management'
 import { db } from '@/lib/db'
 import { account, githubApps } from '@/lib/db/schema'
 
@@ -38,15 +39,12 @@ export const getGithubIdentity = cache(async (): Promise<GithubIdentity> => {
 
   let accessToken: string | undefined
   try {
-    const [githubAccount] = await db
-      .select({ id: account.id })
+    const [auth0Account] = await db
+      .select({ accountId: account.accountId })
       .from(account)
-      .where(and(eq(account.userId, session.user.id), eq(account.providerId, 'github')))
+      .where(and(eq(account.userId, session.user.id), eq(account.providerId, 'auth0')))
       .limit(1)
-    if (githubAccount) {
-      const result = await auth.api.getAccessToken({ body: { accountId: githubAccount.id }, headers: await headers() })
-      accessToken = result?.accessToken
-    }
+    if (auth0Account) accessToken = await getGithubTokenForAuth0User(auth0Account.accountId)
   } catch (error) {
     console.error('[setup] unable to load GitHub access token', error)
   }
