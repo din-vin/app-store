@@ -29,7 +29,7 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 | `requested_token_type` | no | `urn:ietf:params:oauth:token-type:access_token` |
 | `audience` | no | This token service (the OIDC token's `aud`). If sent, it must match. |
 | `app_id` | yes | The GitHub App ID. |
-| `installation_id` | no | Installation to issue the token for. Allowed when it is the app's pinned installation, or the installation on the calling repository's account. Another account's installation id is rejected. |
+| `installation_id` | no | Installation to issue the token for. It must be one the workflow configuration lists for this app. A pin (`installationId` or `installationOwner`) narrows that set; with no pin, any installation of the app is allowed. Defaults to the pin, else the installation on the calling repository. |
 
 A JSON body with the same fields also works.
 
@@ -49,7 +49,7 @@ Errors use the OAuth error format, for example `{"error": "access_denied", "erro
 
 ### List installations
 
-Both endpoints authenticate with the workflow's OIDC token as a Bearer token. The same workflow-rule checks as the token exchange apply. Each returns a flat list of `{ app_id, installation_id }` for every app the workflow is allowed to use. An env-configured `installationId` or `installationOwner` narrows that app's rows. Listing an installation does not grant a token for it. No app JWT is ever handed out.
+Both endpoints authenticate with the workflow's OIDC token as a Bearer token. The same workflow-rule checks as the token exchange apply, and the rows are the installations a token can be issued for. An env-configured `installationId` or `installationOwner` narrows that app's rows; with no pin, every installation of an allowed app is included. No app JWT is ever handed out.
 
 #### All apps
 

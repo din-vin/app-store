@@ -17,11 +17,12 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 /**
- * GET /api/installations — a flat list of every installation of every app the
- * calling workflow is allowed to use. Each row is `app_id` and `installation_id`.
- * Authenticated with the workflow's OIDC token (`aud` = this service) as a Bearer
- * token. Apps whose rules deny the workflow, or that require a different audience,
- * are omitted. An env pin (`installationId` / `installationOwner`) narrows one app's rows.
+ * GET /api/installations — a flat list of the installations a token can be issued
+ * for. Each row is `app_id` and `installation_id`. Authenticated with the workflow's
+ * OIDC token (`aud` = this service) as a Bearer token. Apps whose rules deny the
+ * workflow, or that require a different audience, are omitted. An env pin
+ * (`installationId` / `installationOwner`) narrows one app's rows. With no pin,
+ * every installation of an allowed app is listed.
  */
 export const GET = withErrorHandling(async (req: Request) => {
   const env = proxyEnv()

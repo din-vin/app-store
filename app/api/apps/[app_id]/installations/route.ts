@@ -7,8 +7,9 @@ export const dynamic = 'force-dynamic'
 
 /**
  * GET /api/apps/:app_id/installations — flat `{ app_id, installation_id }` rows
- * for that app, when the workflow is allowed to use it. Same rules as the token
- * exchange. An env pin narrows the rows; otherwise every installation is listed.
+ * for that app, when the workflow is allowed to use it. The same set can be
+ * passed as `installation_id` to the token exchange. An env pin narrows the rows;
+ * otherwise every installation is listed.
  */
 export const GET = withErrorHandling(
   async (req: Request, { params }: { params: Promise<{ app_id: string }> }) => {

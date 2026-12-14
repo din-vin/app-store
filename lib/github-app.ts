@@ -363,8 +363,11 @@ export function listedInstallation(appId: string, installation: Installation): L
   }
 }
 
-/** An env pin narrows the list. With no pin, every installation of the app is listed. */
-function isInstallationListed(app: AppConfig, installation: Installation): boolean {
+/**
+ * The same set is listed and issued for. An env pin narrows it. With no pin, every
+ * installation of the app is included. A workflow rule is required before this runs.
+ */
+function isInstallationAllowed(app: AppConfig, installation: Installation): boolean {
   if (app.installationId) return installation.id === app.installationId
   if (app.installationOwner) {
     return installation.account?.login.toLowerCase() === app.installationOwner.toLowerCase()
@@ -372,20 +375,7 @@ function isInstallationListed(app: AppConfig, installation: Installation): boole
   return true
 }
 
-/**
- * A token is issued for a pin, or for the calling repository's own account.
- * Matching a workflow rule does not mint a token for some other account's installation.
- */
-function isTokenInstallationAllowed(app: AppConfig, installation: Installation, callerRepository: string): boolean {
-  if (app.installationId) return installation.id === app.installationId
-  if (app.installationOwner) {
-    return installation.account?.login.toLowerCase() === app.installationOwner.toLowerCase()
-  }
-  const owner = callerRepository.split('/')[0]?.toLowerCase() ?? ''
-  return owner.length > 0 && installation.account?.login.toLowerCase() === owner
-}
-
-/** Installations to list. An env pin narrows this; a dashboard app with no pin lists every installation. */
+/** Installations the workflow may list and request tokens for. */
 export async function listInstallations(app: AppConfig, privateKeyPem: string): Promise<Installation[]> {
   const appJwt = await createAppJwt(app.appId, privateKeyPem)
   const all: Installation[] = []
@@ -394,7 +384,7 @@ export async function listInstallations(app: AppConfig, privateKeyPem: string): 
     all.push(...batch.map(toInstallation))
     if (batch.length < 100) break
   }
-  return all.filter((installation) => isInstallationListed(app, installation))
+  return all.filter((installation) => isInstallationAllowed(app, installation))
 }
 
 const installationCache = new Map<string, { installation: Installation; expiresAt: number }>()
@@ -403,12 +393,7 @@ const installationCache = new Map<string, { installation: Installation; expiresA
  * Only GitHub's installation facts are cached; the allow check runs against the
  * current app config on every call, so owner/installation pin changes apply immediately.
  */
-async function verifyInstallationId(
-  app: AppConfig,
-  appJwt: string,
-  installationId: number,
-  callerRepository: string,
-): Promise<number> {
+async function verifyInstallationId(app: AppConfig, appJwt: string, installationId: number): Promise<number> {
   const cacheKey = `${app.appId}:${installationId}`
   let installation = installationCache.get(cacheKey)
   if (!installation || installation.expiresAt <= Date.now()) {
@@ -416,7 +401,7 @@ async function verifyInstallationId(
     installation = { installation: fetched, expiresAt: Date.now() + 10 * 60 * 1000 }
     installationCache.set(cacheKey, installation)
   }
-  if (!isTokenInstallationAllowed(app, installation.installation, callerRepository)) {
+  if (!isInstallationAllowed(app, installation.installation)) {
     throw new GithubApiError(403, 'Installation is not allowed for this app')
   }
   return installation.installation.id
@@ -459,7 +444,7 @@ export async function getInstallationAccessToken(
   const appJwt = await createAppJwt(app.appId, privateKeyPem)
   // Authorize the installation before any cache hit so a cached token never outlives a pin change.
   const installationId = requestedInstallationId
-    ? await verifyInstallationId(app, appJwt, requestedInstallationId, callerRepository)
+    ? await verifyInstallationId(app, appJwt, requestedInstallationId)
     : await resolveInstallationId(app, appJwt, callerRepository)
 
   const hit = tokenCache.get(cacheKeyBase)

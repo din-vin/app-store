@@ -62,7 +62,7 @@ const options = [
   ['workflows[ref].permissions', 'Required. Exact permissions requested for the installation token.'],
   ['audience', 'Optional per-app aud; overrides OIDC_AUDIENCE.'],
   ['installationId', 'Optional fixed installation ID. Requests for any other installation_id are rejected.'],
-  ['installationOwner', 'Optional org/user login. Only its installation is listed or issued for. Omit to list every installation, and to issue tokens only for the calling repository\'s account.'],
+  ['installationOwner', 'Optional org/user login. Only its installation is listed or issued for. Omit to list every installation of the app and issue tokens for any of them.'],
 ]
 
 export default function Page() {

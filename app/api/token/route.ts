@@ -48,8 +48,9 @@ function toScope(permissions: Permissions): string {
  * token (`subject_token`) for a GitHub App installation access token.
  *
  * - `app_id` (required): the GitHub App ID.
- * - `installation_id` (optional): the installation to issue for. Defaults to the
- *   app's configured installation, else the installation on the calling repository.
+ * - `installation_id` (optional): the installation to issue for. It must be one the
+ *   workflow configuration lists for this app. Defaults to the app's configured
+ *   installation, else the installation on the calling repository.
  * - `audience` (optional): if sent, must equal the OIDC token's expected `aud`.
  */
 export const POST = withErrorHandling(async (req: Request) => {
