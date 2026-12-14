@@ -45,7 +45,7 @@ export const GET = withErrorHandling(async (req: Request) => {
       const appId = config.appId
       try {
         const installations = await withSpan('gh_proxy.list_installations', { 'gh_proxy.app_id': appId }, () =>
-          listInstallations(config, loadPrivateKey()),
+          listInstallations(config, loadPrivateKey(), claims.repository_owner),
         )
         return installations.map((installation) => ({
           app_id: appId,

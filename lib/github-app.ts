@@ -279,9 +279,11 @@ const installationIdCache = new Map<string, { id: number; expiresAt: number }>()
 async function resolveInstallationId(app: AppConfig, appJwt: string, callerRepository: string): Promise<number> {
   if (app.installationId) return app.installationId
 
-  const lookupPath = app.installationOwner
-    ? `/users/${encodeURIComponent(app.installationOwner)}/installation`
-    : `/repos/${callerRepository.split('/').map(encodeURIComponent).join('/')}/installation`
+  // The account installation, not the calling repo's, so a workflow in a repo the app
+  // isn't installed on can still get tokens for its own account's selected repos.
+  const owner = app.installationOwner ?? ownerOf(callerRepository)
+  if (!owner) throw new GithubApiError(403, 'Installation is not allowed for this app')
+  const lookupPath = `/users/${encodeURIComponent(owner)}/installation`
   const cacheKey = `${app.appId}:${lookupPath}`
 
   const hit = installationIdCache.get(cacheKey)
@@ -315,16 +317,28 @@ function toInstallation(raw: GithubInstallation): Installation {
   }
 }
 
-function isInstallationAllowed(app: AppConfig, installation: Installation): boolean {
-  if (app.installationId) return installation.id === app.installationId
-  if (app.installationOwner) {
-    return installation.account?.login.toLowerCase() === app.installationOwner.toLowerCase()
-  }
-  return true
+function ownerOf(repository: string): string {
+  return repository.split('/')[0] ?? ''
 }
 
-/** Installations of the app the service is allowed to issue tokens for, honoring a pinned installation or owner. */
-export async function listInstallations(app: AppConfig, privateKeyPem: string): Promise<Installation[]> {
+/**
+ * An explicit installation or owner pin wins. Without one, a workflow may only use the
+ * installation on its own account (the signed `repository_owner`), so a rule never
+ * reaches into other accounts that happen to have installed a public app.
+ */
+function isInstallationAllowed(app: AppConfig, installation: Installation, callerOwner: string): boolean {
+  if (app.installationId) return installation.id === app.installationId
+  const owner = app.installationOwner ?? callerOwner
+  if (!owner) return false
+  return installation.account?.login.toLowerCase() === owner.toLowerCase()
+}
+
+/** Installations of the app the caller may request tokens for (see `isInstallationAllowed`). */
+export async function listInstallations(
+  app: AppConfig,
+  privateKeyPem: string,
+  callerOwner: string,
+): Promise<Installation[]> {
   const appJwt = await createAppJwt(app.appId, privateKeyPem)
   const all: Installation[] = []
   for (let page = 1; page <= 10; page++) {
@@ -332,7 +346,7 @@ export async function listInstallations(app: AppConfig, privateKeyPem: string): 
     all.push(...batch.map(toInstallation))
     if (batch.length < 100) break
   }
-  return all.filter((installation) => isInstallationAllowed(app, installation))
+  return all.filter((installation) => isInstallationAllowed(app, installation, callerOwner))
 }
 
 const installationCache = new Map<string, { installation: Installation; expiresAt: number }>()
@@ -341,7 +355,12 @@ const installationCache = new Map<string, { installation: Installation; expiresA
  * Only GitHub's installation facts are cached; the allow check runs against the
  * current app config on every call, so owner/installation pin changes apply immediately.
  */
-async function verifyInstallationId(app: AppConfig, appJwt: string, installationId: number): Promise<number> {
+async function verifyInstallationId(
+  app: AppConfig,
+  appJwt: string,
+  installationId: number,
+  callerOwner: string,
+): Promise<number> {
   const cacheKey = `${app.appId}:${installationId}`
   let installation = installationCache.get(cacheKey)
   if (!installation || installation.expiresAt <= Date.now()) {
@@ -349,7 +368,7 @@ async function verifyInstallationId(app: AppConfig, appJwt: string, installation
     installation = { installation: fetched, expiresAt: Date.now() + 10 * 60 * 1000 }
     installationCache.set(cacheKey, installation)
   }
-  if (!isInstallationAllowed(app, installation.installation)) {
+  if (!isInstallationAllowed(app, installation.installation, callerOwner)) {
     throw new GithubApiError(403, 'Installation is not allowed for this app')
   }
   return installation.installation.id
@@ -384,7 +403,7 @@ export async function getInstallationAccessToken(
   const repositories = grant.repositories === '*' ? undefined : [...grant.repositories].sort()
   const cacheKeyBase = [
     app.appId,
-    requestedInstallationId ?? app.installationId ?? app.installationOwner ?? callerRepository,
+    requestedInstallationId ?? app.installationId ?? app.installationOwner ?? ownerOf(callerRepository),
     repositories?.join(',') ?? '*',
     permissionsKey(grant.permissions),
   ].join(':')
@@ -392,7 +411,7 @@ export async function getInstallationAccessToken(
   const appJwt = await createAppJwt(app.appId, privateKeyPem)
   // Authorize the installation before any cache hit so a cached token never outlives a pin change.
   const installationId = requestedInstallationId
-    ? await verifyInstallationId(app, appJwt, requestedInstallationId)
+    ? await verifyInstallationId(app, appJwt, requestedInstallationId, ownerOf(callerRepository))
     : await resolveInstallationId(app, appJwt, callerRepository)
 
   const hit = tokenCache.get(cacheKeyBase)
