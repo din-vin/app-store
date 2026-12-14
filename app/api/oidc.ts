@@ -162,7 +162,14 @@ export function authorizeWorkflow(app: AppConfig, claims: GithubOidcClaims): Aut
     app.workflows.find((r) => r.jobWorkflowRef === ref) ??
     app.workflows.find((r) => matchesWorkflowRef(ref, r.jobWorkflowRef))
   if (!rule) return { ok: false, reason: 'Workflow is not allowed to use this GitHub App' }
-  return { ok: true, grant: { repositories: rule.repositories, permissions: rule.permissions } }
+  return {
+    ok: true,
+    grant: {
+      repositories: rule.repositories,
+      permissions: rule.permissions,
+      installations: rule.installations,
+    },
+  }
 }
 
 export type AuthorizedCaller =

@@ -26,11 +26,14 @@ export default async function AppConfigPage({
     .orderBy(workflowRules.jobWorkflowRef)
 
   const editing = query.ref ? rules.find((r) => r.jobWorkflowRef === query.ref) : undefined
+  const installationMode = editing?.installations === '*' ? 'all' : Array.isArray(editing?.installations) ? 'patterns' : 'own'
   const defaults = {
     ref: query.ref ?? '',
     repositories: editing ? editing.repositories.join(', ') : (query.repo ?? ''),
     permissions: editing?.permissions ?? {},
-  }
+    installationMode,
+    installationPatterns: Array.isArray(editing?.installations) ? editing.installations.join(', ') : '',
+  } as const
 
   return (
     <main className="mx-auto flex max-w-3xl flex-col gap-10 px-6 py-12">
@@ -91,6 +94,15 @@ export default async function AppConfigPage({
                   <span className="font-mono">
                     {rule.repositories.includes('*') ? 'all installed' : rule.repositories.join(', ')}
                   </span>
+                  {' · '}
+                  Installations:{' '}
+                  <span className="font-mono">
+                    {rule.installations === '*'
+                      ? 'all'
+                      : Array.isArray(rule.installations)
+                        ? rule.installations.join(', ')
+                        : 'calling account'}
+                  </span>
                 </p>
                 <PermissionBadges permissions={rule.permissions} />
               </li>
@@ -104,7 +116,7 @@ export default async function AppConfigPage({
           {editing ? 'Edit workflow' : 'Add workflow'}
         </h2>
         <RuleForm
-          key={`${defaults.ref}|${defaults.repositories}`}
+          key={`${defaults.ref}|${defaults.repositories}|${defaults.installationMode}|${defaults.installationPatterns}`}
           action={saveRule.bind(null, appId)}
           appPermissions={app.permissions}
           defaults={defaults}
