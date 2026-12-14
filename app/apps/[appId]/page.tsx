@@ -1,7 +1,7 @@
 import { Suspense } from 'react'
 import Link from 'next/link'
 import { eq } from 'drizzle-orm'
-import { db } from '@/lib/db'
+import { db, ensureInstallationsColumn } from '@/lib/db'
 import { workflowRules } from '@/lib/db/schema'
 import { requireManagedApp } from '@/lib/github-identity'
 import { PermissionBadges } from '@/components/permission-badges'
@@ -19,6 +19,7 @@ export default async function AppConfigPage({
 }) {
   const [{ appId }, query] = await Promise.all([params, searchParams])
   const { app } = await requireManagedApp(appId)
+  await ensureInstallationsColumn()
   const rules = await db
     .select()
     .from(workflowRules)
