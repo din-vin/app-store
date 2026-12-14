@@ -9,9 +9,18 @@ const configExample = `GITHUB_APPS='{
     "installationOwner": "acme"
   },
   "789012": {
-    "allowedSubjects": ["repo:acme/release-bot:*"],
+    "allowedSubjects": ["repo:acme/*:ref:refs/heads/main"],
     "scopeToCallerRepository": true,
-    "permissions": { "contents": "write", "pull_requests": "write" }
+    "workflows": [
+      {
+        "jobWorkflowRef": "acme/platform/.github/workflows/release.yml@refs/heads/main",
+        "permissions": { "contents": "write", "pull_requests": "write" }
+      },
+      {
+        "jobWorkflowRef": "acme/platform/.github/workflows/lint.yml@refs/tags/v*",
+        "permissions": { "contents": "read", "checks": "write" }
+      }
+    ]
   }
 }'
 OIDC_AUDIENCE=https://your-proxy.vercel.app
@@ -30,12 +39,16 @@ steps:
         https://your-proxy.vercel.app/api/123456/repos/acme/infra/issues`
 
 const options = [
-  ['allowedSubjects', 'Required. OIDC sub patterns allowed for this app. * matches within one : segment.'],
+  ['allowedSubjects', 'OIDC sub patterns allowed for this app. * matches within one : segment.'],
+  [
+    'workflows',
+    'job_workflow_ref rules; first match wins and its permissions are sent to GitHub. Unmatched workflows are denied. * stays within a path segment, ** matches anything.',
+  ],
   ['audience', 'Optional per-app aud; overrides OIDC_AUDIENCE.'],
   ['installationId', 'Optional fixed installation ID.'],
   ['installationOwner', 'Optional org/user login to resolve the installation. Default: the caller repository.'],
   ['scopeToCallerRepository', 'Optional. Limit the token to the calling repository.'],
-  ['permissions', 'Optional. Downscope token permissions.'],
+  ['permissions', 'Optional. Downscope token permissions when no workflows rules are set.'],
 ]
 
 export default function Page() {

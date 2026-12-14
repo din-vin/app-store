@@ -1,7 +1,7 @@
 import { createPrivateKey } from 'node:crypto'
 import { sign } from 'hono/utils/jwt/jwt'
 import { HTTPException } from 'hono/http-exception'
-import { GITHUB_API_ORIGIN, type AppConfig } from './config'
+import { GITHUB_API_ORIGIN, type AppConfig, type Permissions } from './config'
 
 const GITHUB_HEADERS = {
   accept: 'application/vnd.github+json',
@@ -59,15 +59,34 @@ async function resolveInstallationId(app: AppConfig, appJwt: string, callerRepos
 
 const tokenCache = new Map<string, { token: string; expiresAt: number }>()
 
-/** Returns a (cached) installation access token for the app. */
+export type TokenGrant = {
+  permissions?: Permissions
+  scopeToCallerRepository?: boolean
+}
+
+function permissionsKey(permissions?: Permissions): string {
+  if (!permissions) return 'all'
+  return Object.keys(permissions)
+    .sort()
+    .map((name) => `${name}=${permissions[name]}`)
+    .join(',')
+}
+
+/** Returns a (cached) installation access token for the app with the given grant. */
 export async function getInstallationToken(
   app: AppConfig,
   privateKeyPem: string,
   callerRepository: string,
+  grant: TokenGrant,
 ): Promise<string> {
   const repoName = callerRepository.split('/')[1]
-  const scopedRepo = app.scopeToCallerRepository ? repoName : undefined
-  const cacheKeyBase = `${app.appId}:${app.installationId ?? app.installationOwner ?? callerRepository}:${scopedRepo ?? '*'}`
+  const scopedRepo = grant.scopeToCallerRepository ? repoName : undefined
+  const cacheKeyBase = [
+    app.appId,
+    app.installationId ?? app.installationOwner ?? callerRepository,
+    scopedRepo ?? '*',
+    permissionsKey(grant.permissions),
+  ].join(':')
 
   const hit = tokenCache.get(cacheKeyBase)
   if (hit && hit.expiresAt - 60_000 > Date.now()) return hit.token
@@ -77,7 +96,7 @@ export async function getInstallationToken(
 
   const body: Record<string, unknown> = {}
   if (scopedRepo) body.repositories = [scopedRepo]
-  if (app.permissions) body.permissions = app.permissions
+  if (grant.permissions) body.permissions = grant.permissions
 
   const { token, expires_at } = await githubJson<{ token: string; expires_at: string }>(
     `/app/installations/${installationId}/access_tokens`,

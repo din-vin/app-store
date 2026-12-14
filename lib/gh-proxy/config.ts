@@ -11,10 +11,23 @@ export type ProxyEnv = {
   [key: string]: string | undefined
 }
 
+export type Permissions = Record<string, 'read' | 'write' | 'admin'>
+
+export type WorkflowRule = {
+  /** Pattern for the OIDC `job_workflow_ref` claim. */
+  jobWorkflowRef: string
+  /** Exact permissions requested from GitHub for tokens minted for this workflow. */
+  permissions: Permissions
+  /** Overrides the app-level scopeToCallerRepository for this workflow. */
+  scopeToCallerRepository?: boolean
+}
+
 export type AppConfig = {
   appId: string
   /** Subject patterns (`*` matches within one `:`-separated segment). */
-  allowedSubjects: string[]
+  allowedSubjects?: string[]
+  /** First matching rule wins; when set, unmatched workflows are denied. */
+  workflows?: WorkflowRule[]
   /** Overrides the global OIDC_AUDIENCE for this app. */
   audience?: string
   /** Fixed installation to use. */
@@ -23,8 +36,41 @@ export type AppConfig = {
   installationOwner?: string
   /** Restrict the installation token to the calling repository only. */
   scopeToCallerRepository?: boolean
-  /** Downscope the installation token permissions. */
-  permissions?: Record<string, 'read' | 'write' | 'admin'>
+  /** Downscope the installation token permissions (used when no workflow rules are set). */
+  permissions?: Permissions
+}
+
+function asPermissions(value: unknown, field: string): Permissions {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) {
+    throw new ConfigError(`${field} must be a non-empty object`)
+  }
+  for (const [name, level] of Object.entries(value)) {
+    if (!/^[a-z_]+$/.test(name)) throw new ConfigError(`${field}.${name} is not a valid permission name`)
+    if (level !== 'read' && level !== 'write' && level !== 'admin') {
+      throw new ConfigError(`${field}.${name} must be read, write, or admin`)
+    }
+  }
+  return value as Permissions
+}
+
+function asWorkflowRules(value: unknown, field: string): WorkflowRule[] {
+  if (!Array.isArray(value) || value.length === 0) throw new ConfigError(`${field} must be a non-empty array`)
+  return value.map((rule, i) => {
+    const at = `${field}[${i}]`
+    if (!rule || typeof rule !== 'object') throw new ConfigError(`${at} must be an object`)
+    const r = rule as Record<string, unknown>
+    if (typeof r.jobWorkflowRef !== 'string' || !/^[^/@\s]+\/[^/@\s]+\/.+@.+$/.test(r.jobWorkflowRef)) {
+      throw new ConfigError(`${at}.jobWorkflowRef must look like owner/repo/.github/workflows/file.yml@ref`)
+    }
+    if (r.scopeToCallerRepository !== undefined && typeof r.scopeToCallerRepository !== 'boolean') {
+      throw new ConfigError(`${at}.scopeToCallerRepository must be a boolean`)
+    }
+    return {
+      jobWorkflowRef: r.jobWorkflowRef,
+      permissions: asPermissions(r.permissions, `${at}.permissions`),
+      ...(r.scopeToCallerRepository !== undefined ? { scopeToCallerRepository: r.scopeToCallerRepository } : {}),
+    }
+  })
 }
 
 export class ConfigError extends Error {}
@@ -59,9 +105,15 @@ export function loadApps(env: ProxyEnv): Map<string, AppConfig> {
     if (!value || typeof value !== 'object') throw new ConfigError(`App ${appId} config must be an object`)
     const v = value as Record<string, unknown>
 
-    const config: AppConfig = {
-      appId,
-      allowedSubjects: asStringArray(v.allowedSubjects, `GITHUB_APPS.${appId}.allowedSubjects`),
+    if (v.allowedSubjects === undefined && v.workflows === undefined) {
+      throw new ConfigError(`App ${appId} needs allowedSubjects and/or workflows`)
+    }
+    const config: AppConfig = { appId }
+    if (v.allowedSubjects !== undefined) {
+      config.allowedSubjects = asStringArray(v.allowedSubjects, `GITHUB_APPS.${appId}.allowedSubjects`)
+    }
+    if (v.workflows !== undefined) {
+      config.workflows = asWorkflowRules(v.workflows, `GITHUB_APPS.${appId}.workflows`)
     }
     if (v.audience !== undefined) {
       if (typeof v.audience !== 'string' || !v.audience) throw new ConfigError(`App ${appId} audience must be a string`)
@@ -86,15 +138,7 @@ export function loadApps(env: ProxyEnv): Map<string, AppConfig> {
       config.scopeToCallerRepository = v.scopeToCallerRepository
     }
     if (v.permissions !== undefined) {
-      if (!v.permissions || typeof v.permissions !== 'object' || Array.isArray(v.permissions)) {
-        throw new ConfigError(`App ${appId} permissions must be an object`)
-      }
-      for (const level of Object.values(v.permissions)) {
-        if (level !== 'read' && level !== 'write' && level !== 'admin') {
-          throw new ConfigError(`App ${appId} permissions values must be read, write, or admin`)
-        }
-      }
-      config.permissions = v.permissions as AppConfig['permissions']
+      config.permissions = asPermissions(v.permissions, `GITHUB_APPS.${appId}.permissions`)
     }
     apps.set(appId, config)
   }

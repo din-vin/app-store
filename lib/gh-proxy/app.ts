@@ -4,8 +4,8 @@ import { proxy } from 'hono/proxy'
 import { HTTPException } from 'hono/http-exception'
 import { ConfigError, GITHUB_API_ORIGIN, getPrivateKey, loadApps, type ProxyEnv } from './config'
 import { githubOidcAuth, type GithubOidcClaims } from './oidc'
-import { isSubjectAllowed } from './subject'
 import { getInstallationToken } from './github-app'
+import { authorize } from './authorize'
 
 type AppEnv = { Variables: { jwtPayload: GithubOidcClaims } }
 
@@ -30,15 +30,21 @@ appRoutes.all('/*', async (c) => {
   const claims = c.get('jwtPayload')
   const appConfig = loadApps(envVars).get(appId)
 
-  if (!appConfig || typeof claims.sub !== 'string' || !isSubjectAllowed(claims.sub, appConfig.allowedSubjects)) {
-    console.warn('[gh-proxy] denied', { appId, sub: claims.sub })
-    return c.json({ error: 'Subject is not allowed to use this GitHub App' }, 403)
+  if (!appConfig) {
+    return c.json({ error: 'Unknown GitHub App' }, 403)
   }
-  if (typeof claims.repository !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(claims.repository)) {
-    return c.json({ error: 'Token is missing a valid repository claim' }, 403)
+  const decision = authorize(appConfig, claims)
+  if (!decision.ok) {
+    console.warn('[gh-proxy] denied', {
+      appId,
+      reason: decision.reason,
+      sub: claims.sub,
+      job_workflow_ref: claims.job_workflow_ref,
+    })
+    return c.json({ error: decision.reason }, 403)
   }
 
-  const token = await getInstallationToken(appConfig, getPrivateKey(envVars, appId), claims.repository)
+  const token = await getInstallationToken(appConfig, getPrivateKey(envVars, appId), claims.repository, decision.grant)
 
   const incoming = new URL(c.req.url)
   const prefix = `/api/${appId}`
