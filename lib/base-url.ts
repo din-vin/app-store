@@ -1,7 +1,7 @@
-/** Canonical public URL, same cascade Better Auth uses. */
+/** Canonical public URL; APP_BASE_URL matches the Auth0 SDK's setting. */
 export function configuredBaseUrl(): string | undefined {
   const url =
-    process.env.BETTER_AUTH_URL ??
+    process.env.APP_BASE_URL ??
     (process.env.VERCEL_PROJECT_PRODUCTION_URL
       ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
       : process.env.VERCEL_URL
