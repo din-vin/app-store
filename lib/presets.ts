@@ -1,4 +1,4 @@
-import type { Permissions } from '@/lib/gh-proxy/config'
+import type { Permissions } from '@/lib/github-app'
 
 type Level = Permissions[string]
 

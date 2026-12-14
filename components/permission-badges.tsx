@@ -1,5 +1,5 @@
 import { Badge } from '@/components/ui/badge'
-import type { Permissions } from '@/lib/gh-proxy/config'
+import type { Permissions } from '@/lib/github-app'
 
 export function PermissionBadges({ permissions }: { permissions: Permissions }) {
   const entries = Object.entries(permissions).sort(([a], [b]) => a.localeCompare(b))

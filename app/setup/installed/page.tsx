@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation'
 import { db } from '@/lib/db'
 import { githubApps } from '@/lib/db/schema'
 import { decryptSecret, secretContext } from '@/lib/crypto'
-import { createAppJwt } from '@/lib/gh-proxy/github-app'
+import { createAppJwt } from '@/lib/github-app'
 import { canManageApp, getGithubIdentity, getSession, githubGet } from '@/lib/github-identity'
 
 type Installation = { account?: { login: string } }

@@ -1,6 +1,5 @@
-import { HTTPException } from 'hono/http-exception'
 import { decryptSecret, secretContext } from '@/lib/crypto'
-import { getInstallationToken } from '@/lib/gh-proxy/github-app'
+import { GithubApiError, getInstallationToken } from '@/lib/github-app'
 import { githubGet } from '@/lib/github-identity'
 import { BASE_PERMISSIONS } from '@/lib/presets'
 import type { githubApps } from '@/lib/db/schema'
@@ -24,7 +23,7 @@ export async function discoverWorkflows(app: typeof githubApps.$inferSelect): Pr
       { repositories: '*', permissions: BASE_PERMISSIONS },
     )
   } catch (error) {
-    if (error instanceof HTTPException && error.status === 403) return { installed: false }
+    if (error instanceof GithubApiError && error.status === 403) return { installed: false }
     throw error
   }
 

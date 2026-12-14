@@ -1,0 +1,388 @@
+import { createPrivateKey } from 'node:crypto'
+import { eq } from 'drizzle-orm'
+import { sign } from 'hono/utils/jwt/jwt'
+import { db } from '@/lib/db'
+import { githubApps, workflowRules } from '@/lib/db/schema'
+import { decryptSecret, secretContext } from '@/lib/crypto'
+
+export const DEFAULT_GITHUB_OIDC_ISSUER = 'https://token.actions.githubusercontent.com'
+const GITHUB_API_ORIGIN = 'https://api.github.com'
+
+export type ProxyEnv = {
+  /** JSON map of GitHub App ID -> AppConfig. */
+  GITHUB_APPS?: string
+  /** Allowed OIDC issuer. Defaults to GitHub Actions' public issuer. */
+  OIDC_ISSUER?: string
+  /** Required audience (`aud`) the workflow must request. */
+  OIDC_AUDIENCE?: string
+  [key: string]: string | undefined
+}
+
+export type Permissions = Record<string, 'read' | 'write' | 'admin'>
+
+export type WorkflowRule = {
+  /** Pattern for the OIDC `job_workflow_ref` claim (the key in the config map). */
+  jobWorkflowRef: string
+  /** `"*"` = every repository in the installation, otherwise repository names. */
+  repositories: '*' | string[]
+  /** Exact permissions requested from GitHub for the installation token. */
+  permissions: Permissions
+}
+
+export type AppConfig = {
+  appId: string
+  /** Exact refs are checked first, then patterns in config order. Unmatched workflows are denied. */
+  workflows: WorkflowRule[]
+  /** Overrides the global OIDC_AUDIENCE for this app. */
+  audience?: string
+  /** Fixed installation to use. */
+  installationId?: number
+  /** Resolve installation by account (user/org) login. */
+  installationOwner?: string
+}
+
+export type TokenGrant = {
+  repositories: '*' | string[]
+  permissions: Permissions
+}
+
+export class ConfigError extends Error {}
+
+/** A failed GitHub API call; `status` 403 means the app is not installed for, or allowed on, the target. */
+export class GithubApiError extends Error {
+  constructor(
+    readonly status: 403 | 502,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Configuration validation (setup UI and GITHUB_APPS env)
+// ---------------------------------------------------------------------------
+
+export const WORKFLOW_REF_SHAPE = /^[^/@\s]+\/[^/@\s]+\/.+@.+$/
+const REPO_NAME = /^[A-Za-z0-9_.-]+$/
+
+export function asPermissions(value: unknown, field: string): Permissions {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) {
+    throw new ConfigError(`${field} must be a non-empty object`)
+  }
+  for (const [name, level] of Object.entries(value)) {
+    if (!/^[a-z_]+$/.test(name)) throw new ConfigError(`${field}.${name} is not a valid permission name`)
+    if (level !== 'read' && level !== 'write' && level !== 'admin') {
+      throw new ConfigError(`${field}.${name} must be read, write, or admin`)
+    }
+  }
+  return value as Permissions
+}
+
+export function asRepositories(value: unknown, field: string): '*' | string[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new ConfigError(`${field} must be ["*"] or a non-empty array of repository names`)
+  }
+  if (value.includes('*')) {
+    if (value.length !== 1) throw new ConfigError(`${field}: "*" cannot be combined with repository names`)
+    return '*'
+  }
+  for (const name of value) {
+    if (typeof name !== 'string' || !REPO_NAME.test(name)) {
+      throw new ConfigError(`${field} contains an invalid repository name (use the name only, without owner)`)
+    }
+  }
+  return value as string[]
+}
+
+function asWorkflowRules(value: unknown, field: string): WorkflowRule[] {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) {
+    throw new ConfigError(`${field} must be a non-empty object keyed by job_workflow_ref`)
+  }
+  return Object.entries(value as Record<string, unknown>).map(([ref, rule]) => {
+    const at = `${field}["${ref}"]`
+    if (!WORKFLOW_REF_SHAPE.test(ref)) {
+      throw new ConfigError(`${at}: key must look like owner/repo/.github/workflows/file.yml@ref`)
+    }
+    if (!rule || typeof rule !== 'object' || Array.isArray(rule)) throw new ConfigError(`${at} must be an object`)
+    const r = rule as Record<string, unknown>
+    return {
+      jobWorkflowRef: ref,
+      repositories: asRepositories(r.repositories, `${at}.repositories`),
+      permissions: asPermissions(r.permissions, `${at}.permissions`),
+    }
+  })
+}
+
+let cachedEnvApps: { raw: string; apps: Map<string, AppConfig> } | undefined
+
+export function loadApps(env: ProxyEnv): Map<string, AppConfig> {
+  const raw = env.GITHUB_APPS
+  if (!raw) throw new ConfigError('GITHUB_APPS is not configured')
+  if (cachedEnvApps?.raw === raw) return cachedEnvApps.apps
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new ConfigError('GITHUB_APPS is not valid JSON')
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new ConfigError('GITHUB_APPS must be an object keyed by app ID')
+  }
+
+  const apps = new Map<string, AppConfig>()
+  for (const [appId, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!/^\d+$/.test(appId)) throw new ConfigError(`App ID "${appId}" must be numeric`)
+    if (!value || typeof value !== 'object') throw new ConfigError(`App ${appId} config must be an object`)
+    const v = value as Record<string, unknown>
+
+    const config: AppConfig = {
+      appId,
+      workflows: asWorkflowRules(v.workflows, `GITHUB_APPS.${appId}.workflows`),
+    }
+    if (v.audience !== undefined) {
+      if (typeof v.audience !== 'string' || !v.audience) throw new ConfigError(`App ${appId} audience must be a string`)
+      config.audience = v.audience
+    }
+    if (v.installationId !== undefined) {
+      if (!Number.isSafeInteger(v.installationId) || (v.installationId as number) <= 0) {
+        throw new ConfigError(`App ${appId} installationId must be a positive integer`)
+      }
+      config.installationId = v.installationId as number
+    }
+    if (v.installationOwner !== undefined) {
+      if (typeof v.installationOwner !== 'string' || !/^[A-Za-z0-9-]+$/.test(v.installationOwner)) {
+        throw new ConfigError(`App ${appId} installationOwner must be a GitHub login`)
+      }
+      config.installationOwner = v.installationOwner
+    }
+    apps.set(appId, config)
+  }
+
+  cachedEnvApps = { raw, apps }
+  return apps
+}
+
+function getPrivateKey(env: ProxyEnv, appId: string): string {
+  const key = env[`GITHUB_APP_${appId}_PRIVATE_KEY`]
+  if (!key) throw new ConfigError(`GITHUB_APP_${appId}_PRIVATE_KEY is not configured`)
+  // Allow keys stored on a single line with literal "\n" separators.
+  return key.includes('\\n') ? key.replace(/\\n/g, '\n') : key
+}
+
+// ---------------------------------------------------------------------------
+// App lookup: setup UI (database) apps take precedence over GITHUB_APPS env apps
+// ---------------------------------------------------------------------------
+
+export type ResolvedApp = { config: AppConfig; privateKey: string }
+
+function toWorkflowRule(row: typeof workflowRules.$inferSelect): WorkflowRule {
+  return {
+    jobWorkflowRef: row.jobWorkflowRef,
+    repositories: row.repositories.includes('*') ? '*' : row.repositories,
+    permissions: row.permissions,
+  }
+}
+
+export async function listAppIds(env: ProxyEnv): Promise<string[]> {
+  const rows = await db.select({ appId: githubApps.appId }).from(githubApps)
+  const ids = new Set(rows.map((row) => row.appId))
+  if (env.GITHUB_APPS) for (const id of loadApps(env).keys()) ids.add(id)
+  return [...ids].sort((a, b) => Number(a) - Number(b))
+}
+
+export async function resolveApp(appId: string, env: ProxyEnv): Promise<ResolvedApp | undefined> {
+  if (!/^\d+$/.test(appId)) return undefined
+
+  const [app] = await db.select().from(githubApps).where(eq(githubApps.appId, appId))
+  if (app) {
+    const rules = await db.select().from(workflowRules).where(eq(workflowRules.appId, appId))
+    return {
+      config: { appId, installationOwner: app.ownerLogin, workflows: rules.map(toWorkflowRule) },
+      privateKey: decryptSecret(app.privateKeyEnc, secretContext(appId, 'private_key')),
+    }
+  }
+
+  if (env.GITHUB_APPS) {
+    const config = loadApps(env).get(appId)
+    if (config) return { config, privateKey: getPrivateKey(env, appId) }
+  }
+  return undefined
+}
+
+// ---------------------------------------------------------------------------
+// GitHub App API
+// ---------------------------------------------------------------------------
+
+const GITHUB_HEADERS = {
+  accept: 'application/vnd.github+json',
+  'x-github-api-version': '2022-11-28',
+  'user-agent': 'github-oidc-app-proxy',
+}
+
+const pkcs8Cache = new Map<string, { source: string; pem: string }>()
+
+/** GitHub issues PKCS#1 keys; WebCrypto (used by hono/jwt) needs PKCS#8. */
+function toPkcs8(appId: string, pem: string): string {
+  const hit = pkcs8Cache.get(appId)
+  if (hit?.source === pem) return hit.pem
+  const converted = createPrivateKey(pem).export({ type: 'pkcs8', format: 'pem' }).toString()
+  pkcs8Cache.set(appId, { source: pem, pem: converted })
+  return converted
+}
+
+export async function createAppJwt(appId: string, privateKeyPem: string): Promise<string> {
+  const now = Math.floor(Date.now() / 1000)
+  return sign({ iat: now - 60, exp: now + 9 * 60, iss: appId }, toPkcs8(appId, privateKeyPem), 'RS256')
+}
+
+async function githubJson<T>(path: string, appJwt: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`${GITHUB_API_ORIGIN}${path}`, {
+    ...init,
+    headers: { ...GITHUB_HEADERS, authorization: `Bearer ${appJwt}`, ...(init.headers ?? {}) },
+  })
+  if (!res.ok) {
+    console.error('[gh-proxy] GitHub App request failed', path, res.status, await res.text().catch(() => ''))
+    throw res.status === 404
+      ? new GithubApiError(403, 'GitHub App is not installed for this target')
+      : new GithubApiError(502, 'GitHub App authentication failed')
+  }
+  return res.json() as Promise<T>
+}
+
+const installationIdCache = new Map<string, { id: number; expiresAt: number }>()
+
+async function resolveInstallationId(app: AppConfig, appJwt: string, callerRepository: string): Promise<number> {
+  if (app.installationId) return app.installationId
+
+  const lookupPath = app.installationOwner
+    ? `/users/${encodeURIComponent(app.installationOwner)}/installation`
+    : `/repos/${callerRepository.split('/').map(encodeURIComponent).join('/')}/installation`
+  const cacheKey = `${app.appId}:${lookupPath}`
+
+  const hit = installationIdCache.get(cacheKey)
+  if (hit && hit.expiresAt > Date.now()) return hit.id
+
+  const { id } = await githubJson<{ id: number }>(lookupPath, appJwt)
+  installationIdCache.set(cacheKey, { id, expiresAt: Date.now() + 10 * 60 * 1000 })
+  return id
+}
+
+export type Installation = {
+  id: number
+  account: { login: string; type: string } | null
+  repository_selection: string
+  permissions: Permissions
+}
+
+type GithubInstallation = {
+  id: number
+  account?: { login: string; type: string } | null
+  repository_selection: string
+  permissions: Permissions
+}
+
+function toInstallation(raw: GithubInstallation): Installation {
+  return {
+    id: raw.id,
+    account: raw.account ? { login: raw.account.login, type: raw.account.type } : null,
+    repository_selection: raw.repository_selection,
+    permissions: raw.permissions,
+  }
+}
+
+function isInstallationAllowed(app: AppConfig, installation: Installation): boolean {
+  if (app.installationId) return installation.id === app.installationId
+  if (app.installationOwner) {
+    return installation.account?.login.toLowerCase() === app.installationOwner.toLowerCase()
+  }
+  return true
+}
+
+/** Installations of the app the service is allowed to issue tokens for, honoring a pinned installation or owner. */
+export async function listInstallations(app: AppConfig, privateKeyPem: string): Promise<Installation[]> {
+  const appJwt = await createAppJwt(app.appId, privateKeyPem)
+  const all: Installation[] = []
+  for (let page = 1; page <= 10; page++) {
+    const batch = await githubJson<GithubInstallation[]>(`/app/installations?per_page=100&page=${page}`, appJwt)
+    all.push(...batch.map(toInstallation))
+    if (batch.length < 100) break
+  }
+  return all.filter((installation) => isInstallationAllowed(app, installation))
+}
+
+const installationCache = new Map<string, { installation: Installation; expiresAt: number }>()
+
+/**
+ * Only GitHub's installation facts are cached; the allow check runs against the
+ * current app config on every call, so owner/installation pin changes apply immediately.
+ */
+async function verifyInstallationId(app: AppConfig, appJwt: string, installationId: number): Promise<number> {
+  const cacheKey = `${app.appId}:${installationId}`
+  let installation = installationCache.get(cacheKey)
+  if (!installation || installation.expiresAt <= Date.now()) {
+    const fetched = toInstallation(await githubJson<GithubInstallation>(`/app/installations/${installationId}`, appJwt))
+    installation = { installation: fetched, expiresAt: Date.now() + 10 * 60 * 1000 }
+    installationCache.set(cacheKey, installation)
+  }
+  if (!isInstallationAllowed(app, installation.installation)) {
+    throw new GithubApiError(403, 'Installation is not allowed for this app')
+  }
+  return installation.installation.id
+}
+
+const tokenCache = new Map<string, { token: string; expiresAt: number }>()
+
+function permissionsKey(permissions: Permissions): string {
+  return Object.keys(permissions)
+    .sort()
+    .map((name) => `${name}=${permissions[name]}`)
+    .join(',')
+}
+
+/** Returns a (cached) installation access token for the app with the given grant. */
+export async function getInstallationToken(
+  app: AppConfig,
+  privateKeyPem: string,
+  callerRepository: string,
+  grant: TokenGrant,
+): Promise<string> {
+  return (await getInstallationAccessToken(app, privateKeyPem, callerRepository, grant)).token
+}
+
+export async function getInstallationAccessToken(
+  app: AppConfig,
+  privateKeyPem: string,
+  callerRepository: string,
+  grant: TokenGrant,
+  requestedInstallationId?: number,
+): Promise<{ token: string; expiresAt: number }> {
+  const repositories = grant.repositories === '*' ? undefined : [...grant.repositories].sort()
+  const cacheKeyBase = [
+    app.appId,
+    requestedInstallationId ?? app.installationId ?? app.installationOwner ?? callerRepository,
+    repositories?.join(',') ?? '*',
+    permissionsKey(grant.permissions),
+  ].join(':')
+
+  const appJwt = await createAppJwt(app.appId, privateKeyPem)
+  // Authorize the installation before any cache hit so a cached token never outlives a pin change.
+  const installationId = requestedInstallationId
+    ? await verifyInstallationId(app, appJwt, requestedInstallationId)
+    : await resolveInstallationId(app, appJwt, callerRepository)
+
+  const hit = tokenCache.get(cacheKeyBase)
+  if (hit && hit.expiresAt - 60_000 > Date.now()) return hit
+
+  const body: Record<string, unknown> = { permissions: grant.permissions }
+  if (repositories) body.repositories = repositories
+
+  const { token, expires_at } = await githubJson<{ token: string; expires_at: string }>(
+    `/app/installations/${installationId}/access_tokens`,
+    appJwt,
+    { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } },
+  )
+  const entry = { token, expiresAt: new Date(expires_at).getTime() }
+  tokenCache.set(cacheKeyBase, entry)
+  return entry
+}

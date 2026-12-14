@@ -1,5 +1,5 @@
 import { pgTable, text, timestamp, jsonb, serial, uniqueIndex } from 'drizzle-orm/pg-core'
-import type { Permissions } from '@/lib/gh-proxy/config'
+import type { Permissions } from '@/lib/github-app'
 
 // User IDs in these tables are Auth0 `sub` values (e.g. `github|123`).
 
