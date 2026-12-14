@@ -49,12 +49,32 @@ Errors use the OAuth error format, for example `{"error": "access_denied", "erro
 
 ### List installations
 
+Both endpoints authenticate with the workflow's OIDC token as a Bearer token. The same workflow-rule checks as the token exchange apply, and an app's pinned `installationId` or `installationOwner` limits its list. No app JWT is ever handed out.
+
+#### All apps
+
+```
+GET https://github-app-manager.vercel.app/api/installations
+Authorization: Bearer <GitHub Actions OIDC token>
+```
+
+Returns every installation, across all configured apps, that the workflow may request a token for. Apps whose rules don't match the workflow are left out, and so are apps with their own audience configured. Each entry carries the `app_id` and `installation_id` the token exchange needs:
+
+```json
+[
+  { "app_id": "123456", "installation_id": 4567, "account": { "login": "acme", "type": "Organization" }, "repository_selection": "all", "permissions": { "contents": "read" } },
+  { "app_id": "789012", "installation_id": 8910, "account": { "login": "octo", "type": "User" }, "repository_selection": "selected", "permissions": { "issues": "write" } }
+]
+```
+
+#### One app
+
 ```
 GET https://github-app-manager.vercel.app/api/apps/<app_id>/installations
 Authorization: Bearer <GitHub Actions OIDC token>
 ```
 
-Returns the app's installations the workflow may request tokens for, in GitHub's shape. The same OIDC and workflow-rule checks as the token exchange apply, and a pinned `installationId` or `installationOwner` limits the list. No app JWT is ever handed out.
+Returns that app's installations in GitHub's shape. Errors use the same OAuth error format as the token exchange.
 
 ```json
 [
@@ -73,13 +93,15 @@ This repository provides four actions. All of them request the OIDC token and ca
 | `din-vin/github-token@main` | Get the app token as a masked step output. |
 | `din-vin/github-token/cli@main` | Run a shell script with `gh` authenticated as the app. |
 | `din-vin/github-token/nodejs@main` | Run JavaScript with an Octokit client authenticated as the app. |
-| `din-vin/github-token/installations@main` | List the app's installations, for example to build a matrix. |
+| `din-vin/github-token/installations@main` | Output the installations of every app the workflow may use (or one app), ready for a job matrix. |
+
+Each action runs the exchange inline in its own `action.yml`, with no shared scripts.
 
 Common inputs:
 
 | Input | Required | Default | Description |
 | --- | --- | --- | --- |
-| `app-id` | yes | | The GitHub App ID. |
+| `app-id` | yes (optional for `installations`) | | The GitHub App ID. |
 | `installation-id` | no | configured / calling repo | Installation to issue the token for. Not used by `installations`. |
 | `token-endpoint` | no | `https://github-app-manager.vercel.app/api/token` | Token exchange endpoint. |
 | `audience` | no | endpoint origin | `aud` for the OIDC token. Only set this if the app has its own audience configured. |
@@ -140,7 +162,7 @@ Runs `run` through `actions/github-script` with an Octokit client authenticated 
 
 ### Installations: `din-vin/github-token/installations`
 
-Lists installations, then get a token for each one:
+Outputs the installations the workflow may get tokens for. Leave out `app-id` to list them across every app, or set it to list one app's. Every entry has the same shape, so it plugs straight into `matrix.include` and runs one job per installation:
 
 ```yaml
 jobs:
@@ -149,33 +171,35 @@ jobs:
     permissions:
       id-token: write
     outputs:
-      ids: ${{ steps.list.outputs.installation-ids }}
+      installations: ${{ steps.list.outputs.installations }}
+      count: ${{ steps.list.outputs.count }}
     steps:
       - id: list
         uses: din-vin/github-token/installations@main
-        with:
-          app-id: "123456"
 
-  sync:
+  per-installation:
     needs: installations
+    if: needs.installations.outputs.count != '0'
     runs-on: ubuntu-latest
     permissions:
       id-token: write
     strategy:
+      fail-fast: false
       matrix:
-        installation-id: ${{ fromJSON(needs.installations.outputs.ids) }}
+        include: ${{ fromJSON(needs.installations.outputs.installations) }}
+    name: ${{ matrix.account.login }} (app ${{ matrix.app_id }})
     steps:
       - uses: din-vin/github-token/cli@main
         with:
-          app-id: "123456"
-          installation-id: ${{ matrix.installation-id }}
+          app-id: ${{ matrix.app_id }}
+          installation-id: ${{ matrix.installation_id }}
           run: gh api /installation/repositories --jq '.repositories[].full_name'
 ```
 
 | Output | Description |
 | --- | --- |
-| `installations` | JSON array of `{ id, account, repository_selection, permissions }`. |
-| `installation-ids` | JSON array of IDs. |
+| `installations` | JSON array of `{ app_id, installation_id, account: { login, type }, repository_selection, permissions }`. |
+| `count` | Number of installations. |
 
 ## Without the actions: inline exchange step
 

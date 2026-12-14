@@ -2,7 +2,7 @@ import type { Context } from 'hono'
 import { env } from 'hono/adapter'
 import { HTTPException } from 'hono/http-exception'
 import { loadApps, type AppConfig, type Permissions, type ProxyEnv } from './config'
-import { resolveApp } from './store'
+import { listAppIds, resolveApp } from './store'
 import { authorize } from './authorize'
 import { getInstallationAccessToken, listInstallations } from './github-app'
 import { oidcIssuer, verifyGithubOidcToken, type GithubOidcClaims } from './oidc'
@@ -220,4 +220,61 @@ export async function listAppInstallations(c: Context) {
     if (err instanceof HTTPException) return oauthError(c, 502, 'server_error', err.message)
     throw err
   }
+}
+
+const normalizeAudience = (value: string) => value.replace(/\/+$/, '')
+
+/**
+ * GET /api/installations — every installation, across all configured apps,
+ * that the calling workflow may request tokens for. Authenticated with the
+ * workflow's OIDC token (`aud` = this service) as a Bearer token. Apps whose
+ * rules deny the workflow, or that require a different audience, are omitted.
+ */
+export async function listAllInstallations(c: Context) {
+  const envVars = env<ProxyEnv>(c)
+  setSpanAttributes({ 'gh_proxy.method': 'list_all_installations' })
+
+  const match = /^Bearer\s+(.+)$/i.exec(c.req.header('authorization') ?? '')
+  if (!match) return oauthError(c, 401, 'invalid_token', 'Authorization: Bearer <OIDC token> is required')
+
+  const serviceAudience = envVars.OIDC_AUDIENCE ?? baseUrlFromHeaders(c.req.raw.headers)
+  if (!serviceAudience) throw new HTTPException(500, { message: 'OIDC audience is not configured' })
+
+  const claims = await verifyGithubOidcToken(match[1].trim(), oidcIssuer(envVars), serviceAudience).catch(
+    () => undefined,
+  )
+  if (!claims) return oauthError(c, 401, 'invalid_token', 'OIDC token is invalid, expired, or has the wrong audience')
+  setSpanAttributes({
+    'github.oidc.repository': claims.repository,
+    'github.oidc.workflow_ref': claims.job_workflow_ref,
+    'github.oidc.run_id': claims.run_id,
+  })
+
+  const appIds = await listAppIds(envVars)
+  const perApp = await Promise.all(
+    appIds.map(async (appId) => {
+      if (normalizeAudience(expectedAudience(c, envVars, appId)) !== normalizeAudience(serviceAudience)) return []
+      const resolved = await resolveApp(appId, envVars)
+      if (!resolved || !authorize(resolved.config, claims).ok) return []
+      try {
+        const installations = await withSpan('gh_proxy.list_installations', { 'gh_proxy.app_id': appId }, () =>
+          listInstallations(resolved.config, resolved.privateKey),
+        )
+        return installations.map((installation) => ({
+          app_id: appId,
+          installation_id: installation.id,
+          account: installation.account,
+          repository_selection: installation.repository_selection,
+          permissions: installation.permissions,
+        }))
+      } catch (err) {
+        log('warn', 'listing installations failed', { appId, error: err instanceof Error ? err.message : String(err) })
+        return []
+      }
+    }),
+  )
+
+  const installations = perApp.flat()
+  setSpanAttributes({ 'gh_proxy.decision': 'allow', 'gh_proxy.installation_count': installations.length })
+  return c.json(installations, 200, NO_STORE)
 }

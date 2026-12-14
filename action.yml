@@ -44,4 +44,46 @@ runs:
         INPUT_INSTALLATION_ID: ${{ inputs.installation-id }}
         INPUT_TOKEN_ENDPOINT: ${{ inputs.token-endpoint }}
         INPUT_AUDIENCE: ${{ inputs.audience }}
-      run: bash "$GITHUB_ACTION_PATH/scripts/token-exchange.sh"
+      run: |
+        set -euo pipefail
+        [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]] || { echo "::error::No OIDC token available. Add 'permissions: id-token: write' to the job."; exit 1; }
+        [[ "$INPUT_APP_ID" =~ ^[0-9]+$ ]] || { echo "::error::app-id must be the numeric GitHub App ID."; exit 1; }
+        [[ -z "$INPUT_INSTALLATION_ID" || "$INPUT_INSTALLATION_ID" =~ ^[0-9]+$ ]] || { echo "::error::installation-id must be a numeric installation ID."; exit 1; }
+
+        origin=$(printf '%s' "$INPUT_TOKEN_ENDPOINT" | sed -E 's#^(https?://[^/]+).*#\1#')
+        audience="${INPUT_AUDIENCE:-$origin}"
+        workdir=$(mktemp -d)
+        trap 'rm -rf "$workdir"' EXIT
+
+        subject_token=$(curl -fsS -G "$ACTIONS_ID_TOKEN_REQUEST_URL" --data-urlencode "audience=$audience" \
+          -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" | jq -r '.value // empty')
+        [[ -n "$subject_token" ]] || { echo "::error::Failed to get an OIDC token from GitHub Actions."; exit 1; }
+        echo "::add-mask::$subject_token"
+        printf '%s' "$subject_token" > "$workdir/subject_token"
+
+        args=(
+          --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:token-exchange'
+          --data-urlencode "subject_token@$workdir/subject_token"
+          --data-urlencode 'subject_token_type=urn:ietf:params:oauth:token-type:id_token'
+          --data-urlencode 'requested_token_type=urn:ietf:params:oauth:token-type:access_token'
+          --data-urlencode "audience=$audience"
+          --data-urlencode "app_id=$INPUT_APP_ID"
+        )
+        [[ -z "$INPUT_INSTALLATION_ID" ]] || args+=(--data-urlencode "installation_id=$INPUT_INSTALLATION_ID")
+
+        status=$(curl -sS -o "$workdir/response.json" -w '%{http_code}' -X POST "$INPUT_TOKEN_ENDPOINT" \
+          -H 'accept: application/json' "${args[@]}")
+        if [[ "$status" != "200" ]]; then
+          reason=$(jq -r '[.error, .error_description] | map(select(. != null)) | join(": ")' "$workdir/response.json" 2>/dev/null || head -c 300 "$workdir/response.json")
+          echo "::error::Token exchange failed (HTTP $status): $reason"
+          exit 1
+        fi
+
+        access_token=$(jq -r '.access_token // empty' "$workdir/response.json")
+        [[ -n "$access_token" ]] || { echo "::error::Token exchange response did not include an access_token."; exit 1; }
+        echo "::add-mask::$access_token"
+        {
+          echo "access-token=$access_token"
+          echo "expires-in=$(jq -r '.expires_in // empty' "$workdir/response.json")"
+          echo "scope=$(jq -r '.scope // empty' "$workdir/response.json")"
+        } >> "$GITHUB_OUTPUT"

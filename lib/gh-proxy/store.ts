@@ -14,6 +14,14 @@ export function toWorkflowRule(row: typeof workflowRules.$inferSelect): Workflow
   }
 }
 
+/** IDs of every configured app: setup UI (database) apps plus GITHUB_APPS env apps. */
+export async function listAppIds(envVars: ProxyEnv): Promise<string[]> {
+  const rows = await db.select({ appId: githubApps.appId }).from(githubApps)
+  const ids = new Set(rows.map((row) => row.appId))
+  if (envVars.GITHUB_APPS) for (const id of loadApps(envVars).keys()) ids.add(id)
+  return [...ids].sort((a, b) => Number(a) - Number(b))
+}
+
 /** Apps created in the setup UI (database) take precedence over the GITHUB_APPS env config. */
 export async function resolveApp(appId: string, envVars: ProxyEnv): Promise<ResolvedApp | undefined> {
   if (!/^\d+$/.test(appId)) return undefined

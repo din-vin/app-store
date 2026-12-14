@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { trace } from '@opentelemetry/api'
 import { ConfigError } from './config'
-import { listAppInstallations, tokenExchange } from './token-exchange'
+import { listAllInstallations, listAppInstallations, tokenExchange } from './token-exchange'
 import { currentTraceId, log } from '@/lib/telemetry'
 
 export const app = new Hono().basePath('/api')
@@ -17,6 +17,7 @@ app.get('/health', (c) => c.json({ ok: true }))
 
 app.post('/token', tokenExchange)
 app.get('/apps/:app_id/installations', listAppInstallations)
+app.get('/installations', listAllInstallations)
 
 app.onError((err, c) => {
   if (err instanceof HTTPException) return err.getResponse()
