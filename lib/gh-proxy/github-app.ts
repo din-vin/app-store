@@ -100,17 +100,24 @@ function isInstallationAllowed(app: AppConfig, installation: Installation): bool
   return true
 }
 
-async function verifyInstallationId(app: AppConfig, appJwt: string, installationId: number): Promise<number> {
-  const cacheKey = `${app.appId}:installation:${installationId}`
-  const hit = installationIdCache.get(cacheKey)
-  if (hit && hit.expiresAt > Date.now()) return hit.id
+const installationCache = new Map<string, { installation: Installation; expiresAt: number }>()
 
-  const installation = toInstallation(await githubJson<GithubInstallation>(`/app/installations/${installationId}`, appJwt))
-  if (!isInstallationAllowed(app, installation)) {
+/**
+ * Only GitHub's installation facts are cached; the allow check runs against the
+ * current app config on every call, so owner/installation pin changes apply immediately.
+ */
+async function verifyInstallationId(app: AppConfig, appJwt: string, installationId: number): Promise<number> {
+  const cacheKey = `${app.appId}:${installationId}`
+  let installation = installationCache.get(cacheKey)
+  if (!installation || installation.expiresAt <= Date.now()) {
+    const fetched = toInstallation(await githubJson<GithubInstallation>(`/app/installations/${installationId}`, appJwt))
+    installation = { installation: fetched, expiresAt: Date.now() + 10 * 60 * 1000 }
+    installationCache.set(cacheKey, installation)
+  }
+  if (!isInstallationAllowed(app, installation.installation)) {
     throw new HTTPException(403, { message: 'Installation is not allowed for this app' })
   }
-  installationIdCache.set(cacheKey, { id: installation.id, expiresAt: Date.now() + 10 * 60 * 1000 })
-  return installation.id
+  return installation.installation.id
 }
 
 const tokenCache = new Map<string, { token: string; expiresAt: number }>()
@@ -152,13 +159,14 @@ export async function getInstallationAccessToken(
     permissionsKey(grant.permissions),
   ].join(':')
 
-  const hit = tokenCache.get(cacheKeyBase)
-  if (hit && hit.expiresAt - 60_000 > Date.now()) return hit
-
   const appJwt = await createAppJwt(app.appId, privateKeyPem)
+  // Authorize the installation before any cache hit so a cached token never outlives a pin change.
   const installationId = requestedInstallationId
     ? await verifyInstallationId(app, appJwt, requestedInstallationId)
     : await resolveInstallationId(app, appJwt, callerRepository)
+
+  const hit = tokenCache.get(cacheKeyBase)
+  if (hit && hit.expiresAt - 60_000 > Date.now()) return hit
 
   const body: Record<string, unknown> = { permissions: grant.permissions }
   if (repositories) body.repositories = repositories
