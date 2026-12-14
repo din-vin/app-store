@@ -37,7 +37,12 @@ export type GithubIdentity = {
   orgAdminVerified: boolean
 }
 
-type OrgMembership = { role?: string; state?: string; organization?: { login?: string } }
+type OrgMembership = {
+  role?: string
+  state?: string
+  organization_url?: string
+  organization?: { login?: string }
+}
 
 const MAX_ORG_PAGES = 10
 const ORG_READ_SCOPES = new Set(['read:org', 'write:org', 'admin:org'])
@@ -68,36 +73,118 @@ function nextPagePath(link: string | null): string | undefined {
   }
 }
 
+function membershipOrgLogin(membership: OrgMembership): string | undefined {
+  if (membership.organization?.login) return membership.organization.login
+  if (!membership.organization_url) return
+  try {
+    const url = new URL(membership.organization_url)
+    const [, kind, login] = url.pathname.split('/')
+    if (url.origin === 'https://api.github.com' && kind === 'orgs' && login) return decodeURIComponent(login)
+  } catch {
+    return
+  }
+}
+
+function isActiveAdmin(membership: { role?: string; state?: string }): boolean {
+  return membership.role?.toLowerCase() === 'admin' && membership.state?.toLowerCase() === 'active'
+}
+
 /**
  * Active org-admin logins for this token. A failed or incomplete read returns
  * `verified: false` and never falls back to who created an app.
+ * A GitHub App user token often omits organizations where that app is not installed,
+ * so callers also check each organization that owns a stored app.
  */
-async function loadAdminOrgs(token: string): Promise<{ adminOrgs: string[]; verified: boolean }> {
+async function loadAdminOrgs(token: string): Promise<{ adminOrgs: string[]; verified: boolean; status: number }> {
   const adminOrgs: string[] = []
   let path: string | undefined = '/user/memberships/orgs?state=active&per_page=100'
   let verified = true
+  let status = 0
   try {
     for (let page = 0; page < MAX_ORG_PAGES && path; page++) {
       const res = await fetch(`https://api.github.com${path}`, {
         headers: { ...GITHUB_HEADERS, authorization: `Bearer ${token}` },
         cache: 'no-store',
       })
-      if (page === 0 && scopesHidePrivateOrgs(res.headers.get('x-oauth-scopes'))) verified = false
+      if (page === 0) {
+        status = res.status
+        if (scopesHidePrivateOrgs(res.headers.get('x-oauth-scopes'))) verified = false
+      }
       const body: unknown = res.ok ? await res.json() : null
-      if (!res.ok || !Array.isArray(body)) return { adminOrgs, verified: false }
+      if (!res.ok || !Array.isArray(body)) return { adminOrgs, verified: false, status: res.status }
       for (const membership of body as OrgMembership[]) {
-        const login = membership.organization?.login
-        if (membership.role === 'admin' && membership.state === 'active' && login) adminOrgs.push(login)
+        const login = membershipOrgLogin(membership)
+        if (isActiveAdmin(membership) && login) adminOrgs.push(login)
       }
       const next = nextPagePath(res.headers.get('link'))
-      if (!next) return { adminOrgs, verified }
+      if (!next) return { adminOrgs, verified, status }
       path = next
     }
-    return { adminOrgs, verified: false }
+    return { adminOrgs, verified: false, status }
   } catch (error) {
     console.error('[setup] unable to list organization memberships', error)
-    return { adminOrgs: [], verified: false }
+    return { adminOrgs: [], verified: false, status }
   }
+}
+
+const ORG_LOGIN = /^[A-Za-z0-9-]+$/
+
+/** Organizations that own a stored app. Checked individually because the membership list can omit them. */
+async function storedOrganizationOwners(): Promise<string[]> {
+  const rows = await db
+    .select({ ownerLogin: githubApps.ownerLogin, ownerType: githubApps.ownerType })
+    .from(githubApps)
+  return [
+    ...new Set(
+      rows
+        .filter((row) => row.ownerType === 'Organization' && ORG_LOGIN.test(row.ownerLogin))
+        .map((row) => row.ownerLogin),
+    ),
+  ]
+}
+
+/** True when GitHub says this user is an active admin of one organization. `null` when the token cannot answer. */
+async function activeAdminOf(token: string, org: string): Promise<boolean | null> {
+  const res = await fetch(`https://api.github.com/user/memberships/orgs/${encodeURIComponent(org)}`, {
+    headers: { ...GITHUB_HEADERS, authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  })
+  if (res.status === 404) return false
+  if (!res.ok) return null
+  const body = (await res.json()) as { role?: string; state?: string }
+  return isActiveAdmin(body)
+}
+
+/** `viewerCanAdminister` is true only for someone who can administer the organization right now. */
+async function administeredViaGraphql(token: string, orgs: string[]): Promise<string[]> {
+  if (orgs.length === 0) return []
+  const fields = orgs
+    .map((org, index) => `o${index}: organization(login: ${JSON.stringify(org)}) { viewerCanAdminister }`)
+    .join('\n')
+  const res = await fetch('https://api.github.com/graphql', {
+    method: 'POST',
+    headers: { ...GITHUB_HEADERS, authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    cache: 'no-store',
+    body: JSON.stringify({ query: `query { ${fields} }` }),
+  })
+  if (!res.ok) return []
+  const body = (await res.json()) as { data?: Record<string, { viewerCanAdminister?: boolean } | null> }
+  return orgs.filter((org, index) => body.data?.[`o${index}`]?.viewerCanAdminister === true)
+}
+
+async function confirmStoredOrgAdmins(token: string, already: Set<string>): Promise<string[]> {
+  const owners = (await storedOrganizationOwners()).filter((org) => !already.has(org.toLowerCase()))
+  const confirmed: string[] = []
+  const unresolved: string[] = []
+  await Promise.all(
+    owners.map(async (org) => {
+      const admin = await activeAdminOf(token, org)
+      if (admin === true) confirmed.push(org)
+      else if (admin === null) unresolved.push(org)
+    }),
+  )
+  confirmed.push(...(await administeredViaGraphql(token, unresolved)))
+  return confirmed
 }
 
 /** Signed-in user's GitHub login and admin orgs, verified live against GitHub. */
@@ -118,13 +205,21 @@ export const getGithubIdentity = cache(async (): Promise<GithubIdentity> => {
     githubGet<{ login: string; avatar_url: string }>('/user', accessToken),
     loadAdminOrgs(accessToken),
   ])
+  const known = new Set(orgs.adminOrgs.map((org) => org.toLowerCase()))
+  const confirmed = await confirmStoredOrgAdmins(accessToken, known)
+  console.info('[setup] organization admin lookup', {
+    membershipStatus: orgs.status,
+    listed: orgs.adminOrgs.length,
+    confirmed: confirmed.length,
+    verified: orgs.verified,
+  })
 
   return {
     userId,
     login: me.login,
     avatarUrl: me.avatar_url,
-    adminOrgs: orgs.adminOrgs,
-    orgAdminVerified: orgs.verified,
+    adminOrgs: [...orgs.adminOrgs, ...confirmed],
+    orgAdminVerified: orgs.verified || confirmed.length > 0,
   }
 })
 
