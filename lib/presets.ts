@@ -39,6 +39,7 @@ export const PRESETS: Preset[] = [
       vulnerability_alerts: 'read',
       members: 'read',
       organization_administration: 'read',
+      organization_api_insights: 'read',
       organization_custom_properties: 'read',
       organization_hooks: 'read',
       organization_projects: 'read',
