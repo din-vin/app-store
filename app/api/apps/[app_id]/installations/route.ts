@@ -1,4 +1,4 @@
-import { GithubApiError, listInstallations } from '@/lib/github-app'
+import { GithubApiError, listInstallations, listedInstallation } from '@/lib/github-app'
 import { setSpanAttributes, withSpan } from '@/lib/telemetry'
 import { NO_STORE, NUMERIC_ID, authorizeCaller, bearerToken, oauthError, proxyEnv, withErrorHandling } from '../../../oidc'
 
@@ -6,9 +6,9 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 /**
- * GET /api/apps/:app_id/installations — lists the app's installations the
- * caller may request tokens for. Authenticated with the workflow's OIDC token
- * as a Bearer token; the same workflow rules as the token exchange apply.
+ * GET /api/apps/:app_id/installations — flat `{ app_id, installation_id }` rows
+ * for that app, when the workflow is allowed to use it. Same rules as the token
+ * exchange. An env pin narrows the rows; otherwise every installation is listed.
  */
 export const GET = withErrorHandling(
   async (req: Request, { params }: { params: Promise<{ app_id: string }> }) => {
@@ -30,7 +30,10 @@ export const GET = withErrorHandling(
         listInstallations(caller.config, caller.privateKey),
       )
       setSpanAttributes({ 'gh_proxy.decision': 'allow' })
-      return Response.json(installations, { headers: NO_STORE })
+      return Response.json(
+        installations.map((installation) => listedInstallation(appId, installation)),
+        { headers: NO_STORE },
+      )
     } catch (err) {
       if (err instanceof GithubApiError) return oauthError(502, 'server_error', err.message)
       throw err

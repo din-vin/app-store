@@ -1,4 +1,4 @@
-import { listInstallations, loadAllApps } from '@/lib/github-app'
+import { listInstallations, listedInstallation, loadAllApps } from '@/lib/github-app'
 import { log, setSpanAttributes, withSpan } from '@/lib/telemetry'
 import {
   NO_STORE,
@@ -17,10 +17,11 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 /**
- * GET /api/installations — every installation, across all configured apps,
- * that the calling workflow may request tokens for. Authenticated with the
- * workflow's OIDC token (`aud` = this service) as a Bearer token. Apps whose
- * rules deny the workflow, or that require a different audience, are omitted.
+ * GET /api/installations — a flat list of every installation of every app the
+ * calling workflow is allowed to use. Each row is `app_id` and `installation_id`.
+ * Authenticated with the workflow's OIDC token (`aud` = this service) as a Bearer
+ * token. Apps whose rules deny the workflow, or that require a different audience,
+ * are omitted. An env pin (`installationId` / `installationOwner`) narrows one app's rows.
  */
 export const GET = withErrorHandling(async (req: Request) => {
   const env = proxyEnv()
@@ -47,13 +48,7 @@ export const GET = withErrorHandling(async (req: Request) => {
         const installations = await withSpan('gh_proxy.list_installations', { 'gh_proxy.app_id': appId }, () =>
           listInstallations(config, loadPrivateKey()),
         )
-        return installations.map((installation) => ({
-          app_id: appId,
-          installation_id: installation.id,
-          account: installation.account,
-          repository_selection: installation.repository_selection,
-          permissions: installation.permissions,
-        }))
+        return installations.map((installation) => listedInstallation(appId, installation))
       } catch (err) {
         log('warn', 'listing installations failed', { appId, error: err instanceof Error ? err.message : String(err) })
         return []
