@@ -14,31 +14,30 @@ export type ProxyEnv = {
 export type Permissions = Record<string, 'read' | 'write' | 'admin'>
 
 export type WorkflowRule = {
-  /** Pattern for the OIDC `job_workflow_ref` claim. */
+  /** Pattern for the OIDC `job_workflow_ref` claim (the key in the config map). */
   jobWorkflowRef: string
-  /** Exact permissions requested from GitHub for tokens minted for this workflow. */
+  /** `"*"` = every repository in the installation, otherwise repository names. */
+  repositories: '*' | string[]
+  /** Exact permissions requested from GitHub for the installation token. */
   permissions: Permissions
-  /** Overrides the app-level scopeToCallerRepository for this workflow. */
-  scopeToCallerRepository?: boolean
 }
 
 export type AppConfig = {
   appId: string
-  /** Subject patterns (`*` matches within one `:`-separated segment). */
-  allowedSubjects?: string[]
-  /** First matching rule wins; when set, unmatched workflows are denied. */
-  workflows?: WorkflowRule[]
+  /** Exact refs are checked first, then patterns in config order. Unmatched workflows are denied. */
+  workflows: WorkflowRule[]
   /** Overrides the global OIDC_AUDIENCE for this app. */
   audience?: string
   /** Fixed installation to use. */
   installationId?: number
   /** Resolve installation by account (user/org) login. */
   installationOwner?: string
-  /** Restrict the installation token to the calling repository only. */
-  scopeToCallerRepository?: boolean
-  /** Downscope the installation token permissions (used when no workflow rules are set). */
-  permissions?: Permissions
 }
+
+export class ConfigError extends Error {}
+
+const WORKFLOW_REF_SHAPE = /^[^/@\s]+\/[^/@\s]+\/.+@.+$/
+const REPO_NAME = /^[A-Za-z0-9_.-]+$/
 
 function asPermissions(value: unknown, field: string): Permissions {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) {
@@ -53,36 +52,42 @@ function asPermissions(value: unknown, field: string): Permissions {
   return value as Permissions
 }
 
+function asRepositories(value: unknown, field: string): '*' | string[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new ConfigError(`${field} must be ["*"] or a non-empty array of repository names`)
+  }
+  if (value.includes('*')) {
+    if (value.length !== 1) throw new ConfigError(`${field}: "*" cannot be combined with repository names`)
+    return '*'
+  }
+  for (const name of value) {
+    if (typeof name !== 'string' || !REPO_NAME.test(name)) {
+      throw new ConfigError(`${field} contains an invalid repository name (use the name only, without owner)`)
+    }
+  }
+  return value as string[]
+}
+
 function asWorkflowRules(value: unknown, field: string): WorkflowRule[] {
-  if (!Array.isArray(value) || value.length === 0) throw new ConfigError(`${field} must be a non-empty array`)
-  return value.map((rule, i) => {
-    const at = `${field}[${i}]`
-    if (!rule || typeof rule !== 'object') throw new ConfigError(`${at} must be an object`)
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) {
+    throw new ConfigError(`${field} must be a non-empty object keyed by job_workflow_ref`)
+  }
+  return Object.entries(value as Record<string, unknown>).map(([ref, rule]) => {
+    const at = `${field}["${ref}"]`
+    if (!WORKFLOW_REF_SHAPE.test(ref)) {
+      throw new ConfigError(`${at}: key must look like owner/repo/.github/workflows/file.yml@ref`)
+    }
+    if (!rule || typeof rule !== 'object' || Array.isArray(rule)) throw new ConfigError(`${at} must be an object`)
     const r = rule as Record<string, unknown>
-    if (typeof r.jobWorkflowRef !== 'string' || !/^[^/@\s]+\/[^/@\s]+\/.+@.+$/.test(r.jobWorkflowRef)) {
-      throw new ConfigError(`${at}.jobWorkflowRef must look like owner/repo/.github/workflows/file.yml@ref`)
-    }
-    if (r.scopeToCallerRepository !== undefined && typeof r.scopeToCallerRepository !== 'boolean') {
-      throw new ConfigError(`${at}.scopeToCallerRepository must be a boolean`)
-    }
     return {
-      jobWorkflowRef: r.jobWorkflowRef,
+      jobWorkflowRef: ref,
+      repositories: asRepositories(r.repositories, `${at}.repositories`),
       permissions: asPermissions(r.permissions, `${at}.permissions`),
-      ...(r.scopeToCallerRepository !== undefined ? { scopeToCallerRepository: r.scopeToCallerRepository } : {}),
     }
   })
 }
 
-export class ConfigError extends Error {}
-
 let cached: { raw: string; apps: Map<string, AppConfig> } | undefined
-
-function asStringArray(value: unknown, field: string): string[] {
-  if (!Array.isArray(value) || value.length === 0 || !value.every((v) => typeof v === 'string' && v.length > 0)) {
-    throw new ConfigError(`${field} must be a non-empty array of strings`)
-  }
-  return value
-}
 
 export function loadApps(env: ProxyEnv): Map<string, AppConfig> {
   const raw = env.GITHUB_APPS
@@ -105,15 +110,9 @@ export function loadApps(env: ProxyEnv): Map<string, AppConfig> {
     if (!value || typeof value !== 'object') throw new ConfigError(`App ${appId} config must be an object`)
     const v = value as Record<string, unknown>
 
-    if (v.allowedSubjects === undefined && v.workflows === undefined) {
-      throw new ConfigError(`App ${appId} needs allowedSubjects and/or workflows`)
-    }
-    const config: AppConfig = { appId }
-    if (v.allowedSubjects !== undefined) {
-      config.allowedSubjects = asStringArray(v.allowedSubjects, `GITHUB_APPS.${appId}.allowedSubjects`)
-    }
-    if (v.workflows !== undefined) {
-      config.workflows = asWorkflowRules(v.workflows, `GITHUB_APPS.${appId}.workflows`)
+    const config: AppConfig = {
+      appId,
+      workflows: asWorkflowRules(v.workflows, `GITHUB_APPS.${appId}.workflows`),
     }
     if (v.audience !== undefined) {
       if (typeof v.audience !== 'string' || !v.audience) throw new ConfigError(`App ${appId} audience must be a string`)
@@ -130,15 +129,6 @@ export function loadApps(env: ProxyEnv): Map<string, AppConfig> {
         throw new ConfigError(`App ${appId} installationOwner must be a GitHub login`)
       }
       config.installationOwner = v.installationOwner
-    }
-    if (v.scopeToCallerRepository !== undefined) {
-      if (typeof v.scopeToCallerRepository !== 'boolean') {
-        throw new ConfigError(`App ${appId} scopeToCallerRepository must be a boolean`)
-      }
-      config.scopeToCallerRepository = v.scopeToCallerRepository
-    }
-    if (v.permissions !== undefined) {
-      config.permissions = asPermissions(v.permissions, `GITHUB_APPS.${appId}.permissions`)
     }
     apps.set(appId, config)
   }

@@ -60,12 +60,11 @@ async function resolveInstallationId(app: AppConfig, appJwt: string, callerRepos
 const tokenCache = new Map<string, { token: string; expiresAt: number }>()
 
 export type TokenGrant = {
-  permissions?: Permissions
-  scopeToCallerRepository?: boolean
+  repositories: '*' | string[]
+  permissions: Permissions
 }
 
-function permissionsKey(permissions?: Permissions): string {
-  if (!permissions) return 'all'
+function permissionsKey(permissions: Permissions): string {
   return Object.keys(permissions)
     .sort()
     .map((name) => `${name}=${permissions[name]}`)
@@ -79,12 +78,11 @@ export async function getInstallationToken(
   callerRepository: string,
   grant: TokenGrant,
 ): Promise<string> {
-  const repoName = callerRepository.split('/')[1]
-  const scopedRepo = grant.scopeToCallerRepository ? repoName : undefined
+  const repositories = grant.repositories === '*' ? undefined : [...grant.repositories].sort()
   const cacheKeyBase = [
     app.appId,
     app.installationId ?? app.installationOwner ?? callerRepository,
-    scopedRepo ?? '*',
+    repositories?.join(',') ?? '*',
     permissionsKey(grant.permissions),
   ].join(':')
 
@@ -94,9 +92,8 @@ export async function getInstallationToken(
   const appJwt = await createAppJwt(app.appId, privateKeyPem)
   const installationId = await resolveInstallationId(app, appJwt, callerRepository)
 
-  const body: Record<string, unknown> = {}
-  if (scopedRepo) body.repositories = [scopedRepo]
-  if (grant.permissions) body.permissions = grant.permissions
+  const body: Record<string, unknown> = { permissions: grant.permissions }
+  if (repositories) body.repositories = repositories
 
   const { token, expires_at } = await githubJson<{ token: string; expires_at: string }>(
     `/app/installations/${installationId}/access_tokens`,
