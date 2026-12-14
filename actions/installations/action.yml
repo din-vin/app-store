@@ -22,7 +22,7 @@ inputs:
 
 outputs:
   installations:
-    description: 'JSON array of `{ app_id, installation_id, account: { login, type }, repository_selection, permissions }`. Use as `matrix.include: ${{ fromJSON(...) }}`.'
+    description: JSON array of installation objects. Pass it to fromJSON for matrix.include.
     value: ${{ steps.list.outputs.installations }}
   count:
     description: Number of installations returned.
