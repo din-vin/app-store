@@ -4,7 +4,7 @@ import { useActionState, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import type { Permissions } from '@/lib/gh-proxy/config'
+import type { Permissions } from '@/lib/github-app'
 import type { RuleState } from '@/app/apps/[appId]/actions'
 import { LEVEL_RANK, PRESETS, type Preset } from '@/lib/presets'
 

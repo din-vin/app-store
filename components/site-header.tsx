@@ -8,7 +8,7 @@ export async function SiteHeader() {
     <header className="border-b border-border">
       <nav className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-6 py-3 text-sm">
         <Link href="/" className="font-mono font-medium">
-          gh-oidc-proxy
+          gh-app-token
         </Link>
         <div className="flex items-center gap-4">
           <Link href="/" className="text-muted-foreground hover:text-foreground">

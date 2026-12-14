@@ -4,7 +4,7 @@ import { auth0 } from '@/lib/auth0'
 import { db } from '@/lib/db'
 import { githubApps, manifestStates } from '@/lib/db/schema'
 import { encryptSecret, secretContext } from '@/lib/crypto'
-import type { Permissions } from '@/lib/gh-proxy/config'
+import type { Permissions } from '@/lib/github-app'
 import { log, setSpanAttributes } from '@/lib/telemetry'
 
 export const dynamic = 'force-dynamic'

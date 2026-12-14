@@ -5,7 +5,7 @@ import { and, eq } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { workflowRules } from '@/lib/db/schema'
 import { requireManagedApp } from '@/lib/github-identity'
-import { ConfigError, WORKFLOW_REF_SHAPE, asPermissions, asRepositories, type Permissions } from '@/lib/gh-proxy/config'
+import { ConfigError, WORKFLOW_REF_SHAPE, asPermissions, asRepositories, type Permissions } from '@/lib/github-app'
 import { LEVEL_RANK } from '@/lib/presets'
 
 export type RuleState = { error?: string; saved?: string }

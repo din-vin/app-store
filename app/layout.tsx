@@ -4,8 +4,8 @@ import { SiteHeader } from '@/components/site-header'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: 'GitHub OIDC App Proxy',
-  description: 'Call the GitHub API as a GitHub App from Actions workflows using OIDC — no stored secrets.',
+  title: 'GitHub App Token Exchange',
+  description: 'Exchange a GitHub Actions OIDC token for a scoped GitHub App installation token. No stored secrets.',
   generator: 'v0.app',
   icons: {
     icon: [

@@ -1,0 +1,76 @@
+name: GitHub App installations
+description: List the GitHub App installations this workflow may request tokens for, across all apps or for one app, authenticated with the workflow's OIDC token. Output is ready for a job matrix.
+author: din-vin
+
+branding:
+  icon: list
+  color: gray-dark
+
+inputs:
+  app-id:
+    description: Limit the list to one GitHub App. Omit to list installations of every app this workflow is allowed to use.
+    required: false
+    default: ''
+  token-endpoint:
+    description: Token exchange endpoint. Installations are listed from the same origin.
+    required: false
+    default: https://github-app-manager.vercel.app/api/token
+  audience:
+    description: '`aud` of the OIDC token. Defaults to the token endpoint origin.'
+    required: false
+    default: ''
+
+outputs:
+  installations:
+    description: 'JSON array of `{ app_id, installation_id, account: { login, type }, repository_selection, permissions }`. Use as `matrix.include: ${{ fromJSON(...) }}`.'
+    value: ${{ steps.list.outputs.installations }}
+  count:
+    description: Number of installations returned.
+    value: ${{ steps.list.outputs.count }}
+
+runs:
+  using: composite
+  steps:
+    - id: list
+      shell: bash
+      env:
+        INPUT_APP_ID: ${{ inputs.app-id }}
+        INPUT_TOKEN_ENDPOINT: ${{ inputs.token-endpoint }}
+        INPUT_AUDIENCE: ${{ inputs.audience }}
+      run: |
+        set -euo pipefail
+        [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]] || { echo "::error::No OIDC token available. Add 'permissions: id-token: write' to the job."; exit 1; }
+        [[ -z "$INPUT_APP_ID" || "$INPUT_APP_ID" =~ ^[0-9]+$ ]] || { echo "::error::app-id must be the numeric GitHub App ID."; exit 1; }
+
+        origin=$(printf '%s' "$INPUT_TOKEN_ENDPOINT" | sed -E 's#^(https?://[^/]+).*#\1#')
+        audience="${INPUT_AUDIENCE:-$origin}"
+        workdir=$(mktemp -d)
+        trap 'rm -rf "$workdir"' EXIT
+
+        subject_token=$(curl -fsS -G "$ACTIONS_ID_TOKEN_REQUEST_URL" --data-urlencode "audience=$audience" \
+          -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" | jq -r '.value // empty')
+        [[ -n "$subject_token" ]] || { echo "::error::Failed to get an OIDC token from GitHub Actions."; exit 1; }
+        echo "::add-mask::$subject_token"
+        printf 'header = "Authorization: Bearer %s"\n' "$subject_token" > "$workdir/auth.curlrc"
+
+        if [[ -n "$INPUT_APP_ID" ]]; then
+          url="$origin/api/apps/$INPUT_APP_ID/installations"
+          shape='map({ app_id: env.INPUT_APP_ID, installation_id: .id, account, repository_selection, permissions })'
+        else
+          url="$origin/api/installations"
+          shape='.'
+        fi
+
+        status=$(curl -sS -o "$workdir/response.json" -w '%{http_code}' -K "$workdir/auth.curlrc" \
+          -H 'accept: application/json' "$url")
+        if [[ "$status" != "200" ]]; then
+          reason=$(jq -r '[.error, .error_description] | map(select(. != null)) | join(": ")' "$workdir/response.json" 2>/dev/null || head -c 300 "$workdir/response.json")
+          echo "::error::Listing installations failed (HTTP $status): $reason"
+          exit 1
+        fi
+
+        installations=$(jq -c "$shape" "$workdir/response.json")
+        {
+          echo "installations=$installations"
+          echo "count=$(jq 'length' <<<"$installations")"
+        } >> "$GITHUB_OUTPUT"

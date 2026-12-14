@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { githubApps } from '@/lib/db/schema'
 import { decryptSecret, secretContext } from '@/lib/crypto'
-import { createAppJwt } from '@/lib/gh-proxy/github-app'
+import { createAppJwt } from '@/lib/github-app'
 
 type AppRow = typeof githubApps.$inferSelect
 
