@@ -5,6 +5,7 @@ import { auth0 } from '@/lib/auth0'
 import { getGithubTokenForAuth0User } from '@/lib/auth0-management'
 import { db } from '@/lib/db'
 import { githubApps } from '@/lib/db/schema'
+import { syncAppOwner } from '@/lib/app-owner-sync'
 
 const GITHUB_HEADERS = {
   accept: 'application/vnd.github+json',
@@ -67,7 +68,8 @@ export function canManageOwner(identity: GithubIdentity, ownerLogin: string): bo
 }
 
 export async function listManagedApps(identity: GithubIdentity) {
-  const apps = await db.select().from(githubApps).orderBy(githubApps.createdAt)
+  const stored = await db.select().from(githubApps).orderBy(githubApps.createdAt)
+  const apps = await Promise.all(stored.map(syncAppOwner))
   return apps.filter((app) => canManageOwner(identity, app.ownerLogin))
 }
 
@@ -75,7 +77,8 @@ export async function listManagedApps(identity: GithubIdentity) {
 export async function requireManagedApp(appId: string) {
   if (!/^\d+$/.test(appId)) notFound()
   const identity = await getGithubIdentity()
-  const [app] = await db.select().from(githubApps).where(eq(githubApps.appId, appId))
+  const [stored] = await db.select().from(githubApps).where(eq(githubApps.appId, appId))
+  const app = stored && (await syncAppOwner(stored))
   if (!app || !canManageOwner(identity, app.ownerLogin)) notFound()
   return { identity, app }
 }
