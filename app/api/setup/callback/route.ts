@@ -5,6 +5,7 @@ import { db } from '@/lib/db'
 import { githubApps, manifestStates } from '@/lib/db/schema'
 import { encryptSecret, secretContext } from '@/lib/crypto'
 import type { Permissions } from '@/lib/gh-proxy/config'
+import { log, setSpanAttributes } from '@/lib/telemetry'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,11 +23,19 @@ type ManifestConversion = {
 }
 
 export async function GET(request: NextRequest) {
-  const back = (error: string) => NextResponse.redirect(new URL(`/apps/new?error=${error}`, request.url))
+  const back = (error: string) => {
+    setSpanAttributes({ 'setup.outcome': 'error', 'setup.error': error })
+    log('warn', 'setup callback failed', { error })
+    return NextResponse.redirect(new URL(`/apps/new?error=${error}`, request.url))
+  }
 
   const session = await auth0.getSession()
-  if (!session?.user) return NextResponse.redirect(new URL('/sign-in', request.url))
+  if (!session?.user) {
+    setSpanAttributes({ 'setup.outcome': 'unauthenticated' })
+    return NextResponse.redirect(new URL('/sign-in', request.url))
+  }
   const userId = session.user.sub
+  setSpanAttributes({ 'enduser.id': userId })
 
   const code = request.nextUrl.searchParams.get('code') ?? ''
   const state = request.nextUrl.searchParams.get('state') ?? ''
@@ -54,14 +63,18 @@ export async function GET(request: NextRequest) {
     },
   })
   if (!res.ok) {
-    console.error('[setup] manifest conversion failed', res.status)
+    log('error', 'setup manifest conversion failed', {
+      status: res.status,
+      github_request_id: res.headers.get('x-github-request-id'),
+    })
     return back('conversion')
   }
   const app = (await res.json()) as ManifestConversion
   const appId = String(app.id)
+  setSpanAttributes({ 'gh_proxy.app_id': appId, 'github.app.owner': app.owner.login, 'github.app.slug': app.slug })
 
   if (app.owner.login.toLowerCase() !== pending.ownerLogin.toLowerCase()) {
-    console.error('[setup] manifest owner mismatch', { expected: pending.ownerLogin, actual: app.owner.login })
+    log('error', 'setup manifest owner mismatch', { expected: pending.ownerLogin, actual: app.owner.login })
     return back('owner')
   }
 
@@ -83,5 +96,7 @@ export async function GET(request: NextRequest) {
     createdBy: userId,
   })
 
+  setSpanAttributes({ 'setup.outcome': 'created' })
+  log('info', 'setup github app stored', { appId, owner: app.owner.login })
   return NextResponse.redirect(`${app.html_url}/installations/new`)
 }
