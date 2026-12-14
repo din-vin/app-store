@@ -22,7 +22,7 @@ inputs:
 
 outputs:
   installations:
-    description: 'JSON array of `{ app_id, installation_id, account: { login, type }, repository_selection, permissions }`. Use as `matrix.include: ${{ fromJSON(...) }}`.'
+    description: JSON array of installation objects. Pass it to fromJSON for matrix.include.
     value: ${{ steps.list.outputs.installations }}
   count:
     description: Number of installations returned.
@@ -55,10 +55,8 @@ runs:
 
         if [[ -n "$INPUT_APP_ID" ]]; then
           url="$origin/api/apps/$INPUT_APP_ID/installations"
-          shape='map({ app_id: env.INPUT_APP_ID, installation_id: .id, account, repository_selection, permissions })'
         else
           url="$origin/api/installations"
-          shape='.'
         fi
 
         status=$(curl -sS -o "$workdir/response.json" -w '%{http_code}' -K "$workdir/auth.curlrc" \
@@ -69,7 +67,7 @@ runs:
           exit 1
         fi
 
-        installations=$(jq -c "$shape" "$workdir/response.json")
+        installations=$(jq -c '.' "$workdir/response.json")
         {
           echo "installations=$installations"
           echo "count=$(jq 'length' <<<"$installations")"

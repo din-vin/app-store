@@ -33,12 +33,19 @@ function isPresetApplied(preset: Preset, permissions: Permissions) {
 type Props = {
   action: (prev: RuleState, formData: FormData) => Promise<RuleState>
   appPermissions: Permissions
-  defaults: { ref: string; repositories: string; permissions: Permissions }
+  defaults: {
+    ref: string
+    repositories: string
+    permissions: Permissions
+    installationMode: 'own' | 'all' | 'patterns'
+    installationPatterns: string
+  }
 }
 
 export function RuleForm({ action, appPermissions, defaults }: Props) {
   const [state, formAction, pending] = useActionState(action, {})
   const [scope, setScope] = useState(defaults.repositories === '*' ? 'all' : 'selected')
+  const [installations, setInstallations] = useState(defaults.installationMode)
   const [permissions, setPermissions] = useState<Permissions>(defaults.permissions)
   const permissionNames = Object.keys(appPermissions).sort()
   const presets = PRESETS.map((p) => capPreset(p, appPermissions)).filter((p) => Object.keys(p.permissions).length > 0)
@@ -118,6 +125,43 @@ export function RuleForm({ action, appPermissions, defaults }: Props) {
             className="font-mono text-xs"
           />
         )}
+      </fieldset>
+
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-2 text-sm font-medium">Installations</legend>
+        <div className="flex flex-col gap-2 text-sm">
+          {(
+            [
+              ['own', 'Only the calling account'],
+              ['all', 'All installations'],
+              ['patterns', 'Account globs'],
+            ] as const
+          ).map(([value, label]) => (
+            <label key={value} className="flex items-center gap-2">
+              <input
+                type="radio"
+                name="installations"
+                value={value}
+                checked={installations === value}
+                onChange={() => setInstallations(value)}
+                className="accent-primary"
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+        {installations === 'patterns' && (
+          <Input
+            name="installationPatterns"
+            aria-label="Account globs"
+            defaultValue={defaults.installationPatterns}
+            placeholder="acme, gh-*"
+            className="font-mono text-xs"
+          />
+        )}
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          <code className="font-mono">*</code> in a glob matches any run of characters in the account login.
+        </p>
       </fieldset>
 
       {presets.length > 0 && (

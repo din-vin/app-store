@@ -21,7 +21,7 @@ async function discoverWorkflows(app: typeof githubApps.$inferSelect): Promise<D
       { appId: app.appId, workflows: [], installationOwner: app.ownerLogin },
       decryptSecret(app.privateKeyEnc, secretContext(app.appId, 'private_key')),
       '',
-      { repositories: '*', permissions: BASE_PERMISSIONS },
+      { repositories: '*', permissions: BASE_PERMISSIONS, installations: '*' },
     )
   } catch (error) {
     if (error instanceof GithubApiError && error.status === 403) return { installed: false }

@@ -11,6 +11,7 @@ import {
   type ProxyEnv,
   type TokenGrant,
 } from '@/lib/github-app'
+import { matchesWorkflowRef } from '@/lib/workflow-ref'
 
 export type GithubOidcClaims = {
   iss: string
@@ -147,26 +148,6 @@ export async function verifyGithubOidcToken(
 // Workflow rules
 // ---------------------------------------------------------------------------
 
-const patternCache = new Map<string, RegExp>()
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
-/**
- * Matches a `job_workflow_ref` such as `acme/infra/.github/workflows/deploy.yml@refs/heads/main`.
- * `*` stays within one path segment (no `/` or `@`); `**` matches anything, e.g. `refs/heads/release/**`.
- */
-function matchesWorkflowRef(jobWorkflowRef: string, pattern: string): boolean {
-  let re = patternCache.get(pattern)
-  if (!re) {
-    const body = pattern
-      .split('**')
-      .map((part) => part.split('*').map(escapeRegExp).join('[^/@]*'))
-      .join('.*')
-    re = new RegExp(`^${body}$`)
-    patternCache.set(pattern, re)
-  }
-  return re.test(jobWorkflowRef)
-}
-
 export type AuthorizeResult = { ok: true; grant: TokenGrant } | { ok: false; reason: string }
 
 /** The caller's `job_workflow_ref` must match a rule; that rule supplies the exact repositories and permissions. */
@@ -181,7 +162,14 @@ export function authorizeWorkflow(app: AppConfig, claims: GithubOidcClaims): Aut
     app.workflows.find((r) => r.jobWorkflowRef === ref) ??
     app.workflows.find((r) => matchesWorkflowRef(ref, r.jobWorkflowRef))
   if (!rule) return { ok: false, reason: 'Workflow is not allowed to use this GitHub App' }
-  return { ok: true, grant: { repositories: rule.repositories, permissions: rule.permissions } }
+  return {
+    ok: true,
+    grant: {
+      repositories: rule.repositories,
+      permissions: rule.permissions,
+      installations: rule.installations,
+    },
+  }
 }
 
 export type AuthorizedCaller =

@@ -6,7 +6,8 @@ const configExample = `GITHUB_APPS='{
     "workflows": {
       "acme/platform/.github/workflows/release.yml@refs/heads/main": {
         "repositories": ["*"],
-        "permissions": { "contents": "read", "checks": "write" }
+        "permissions": { "contents": "read", "checks": "write" },
+        "installations": ["acme", "gh-*"]
       },
       "acme/platform/.github/workflows/lint.yml@refs/tags/v*": {
         "repositories": ["platform", "infra"],
@@ -60,9 +61,10 @@ const options = [
   ],
   ['workflows[ref].repositories', 'Required. ["*"] for every repository in the installation, or repository names (without owner).'],
   ['workflows[ref].permissions', 'Required. Exact permissions requested for the installation token.'],
+  ['workflows[ref].installations', 'Optional. "own" (default) is the calling account, "*" is every installation, or a list of account-login globs such as ["acme", "gh-*"].'],
   ['audience', 'Optional per-app aud; overrides OIDC_AUDIENCE.'],
   ['installationId', 'Optional fixed installation ID. Requests for any other installation_id are rejected.'],
-  ['installationOwner', 'Optional org/user login. Only its installation is listed or issued for. Default: any installation of the app.'],
+  ['installationOwner', 'Optional org/user login. Only its installation is listed or issued for, and the workflow rule still has to allow that account.'],
 ]
 
 export default function Page() {

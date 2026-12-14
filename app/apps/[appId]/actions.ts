@@ -2,10 +2,18 @@
 
 import { revalidatePath } from 'next/cache'
 import { and, eq } from 'drizzle-orm'
-import { db } from '@/lib/db'
+import { db, ensureInstallationsColumn } from '@/lib/db'
 import { workflowRules } from '@/lib/db/schema'
 import { requireManagedApp } from '@/lib/github-identity'
-import { ConfigError, WORKFLOW_REF_SHAPE, asPermissions, asRepositories, type Permissions } from '@/lib/github-app'
+import {
+  ConfigError,
+  WORKFLOW_REF_SHAPE,
+  asInstallations,
+  asPermissions,
+  asRepositories,
+  type InstallationFilter,
+  type Permissions,
+} from '@/lib/github-app'
 import { LEVEL_RANK } from '@/lib/presets'
 
 export type RuleState = { error?: string; saved?: string }
@@ -34,20 +42,33 @@ export async function saveRule(appId: string, _prev: RuleState, formData: FormDa
     permissions[name] = level
   }
 
+  const installationScope = String(formData.get('installations') ?? 'own')
+  const installationValue =
+    installationScope === 'all'
+      ? '*'
+      : installationScope === 'patterns'
+        ? String(formData.get('installationPatterns') ?? '')
+            .split(/[\s,]+/)
+            .filter(Boolean)
+        : 'own'
+
+  let installations: InstallationFilter
   try {
     asRepositories(repositories, 'Repositories')
     asPermissions(permissions, 'Permissions')
+    installations = asInstallations(installationValue, 'Installations')
   } catch (error) {
     if (error instanceof ConfigError) return { error: error.message }
     throw error
   }
 
+  await ensureInstallationsColumn()
   await db
     .insert(workflowRules)
-    .values({ appId, jobWorkflowRef: ref, repositories, permissions, createdBy: identity.userId })
+    .values({ appId, jobWorkflowRef: ref, repositories, permissions, installations, createdBy: identity.userId })
     .onConflictDoUpdate({
       target: [workflowRules.appId, workflowRules.jobWorkflowRef],
-      set: { repositories, permissions, updatedAt: new Date() },
+      set: { repositories, permissions, installations, updatedAt: new Date() },
     })
 
   revalidatePath(`/apps/${appId}`)
