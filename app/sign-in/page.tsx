@@ -5,9 +5,9 @@ import { GithubSignIn } from '@/components/github-sign-in'
 export default async function SignInPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; start?: string }>
+  searchParams: Promise<{ error?: string }>
 }) {
-  const [session, { error, start }] = await Promise.all([getSession(), searchParams])
+  const [session, { error }] = await Promise.all([getSession(), searchParams])
   if (session?.user && !error) redirect('/apps')
 
   return (
@@ -21,10 +21,12 @@ export default async function SignInPage({
       </div>
       {error && (
         <p role="alert" className="rounded-md border border-border p-3 text-sm text-destructive">
-          Your GitHub session expired or is missing. Sign in again.
+          {error === 'start'
+            ? 'Could not start GitHub sign-in. Try again.'
+            : 'Your GitHub session expired or is missing. Sign in again.'}
         </p>
       )}
-      <GithubSignIn autoStart={start === '1' && !error} />
+      <GithubSignIn />
     </main>
   )
 }
