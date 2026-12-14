@@ -16,7 +16,9 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 &subject_token=<GitHub Actions OIDC token>
 &subject_token_type=urn:ietf:params:oauth:token-type:id_token
 &requested_token_type=urn:ietf:params:oauth:token-type:access_token
-&audience=<GitHub App ID>
+&audience=https://github-app-manager.vercel.app
+&app_id=<GitHub App ID>
+&installation_id=<installation ID>
 ```
 
 | Parameter | Required | Description |
@@ -25,7 +27,9 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 | `subject_token` | yes | The workflow's OIDC token. Its `aud` must be `https://github-app-manager.vercel.app`, unless the app has its own audience configured. |
 | `subject_token_type` | yes | `urn:ietf:params:oauth:token-type:id_token` (`…:jwt` is also accepted). |
 | `requested_token_type` | no | `urn:ietf:params:oauth:token-type:access_token` |
-| `audience` | yes | Numeric GitHub App ID from the dashboard. The token is issued for this app. |
+| `audience` | no | This token service (the OIDC token's `aud`). If sent, it must match. |
+| `app_id` | yes | The GitHub App ID. |
+| `installation_id` | no | Installation to issue the token for. Defaults to the app's configured `installationId` / `installationOwner`, else the installation on the calling repository. |
 
 A JSON body with the same fields also works.
 
@@ -41,27 +45,44 @@ Success (`200`):
 }
 ```
 
-Errors (`400`) use the OAuth error format, for example `{"error": "invalid_target", "error_description": "No workflow rule matches …"}`. Codes: `unsupported_grant_type`, `invalid_request` (missing or invalid subject token), `invalid_target` (unknown app, no matching workflow rule, app not installed).
+Errors use the OAuth error format, for example `{"error": "access_denied", "error_description": "No workflow rule matches …"}`. Codes: `unsupported_grant_type`, `invalid_request` (missing or invalid parameter or subject token), `invalid_target` (unknown app, audience mismatch, installation not allowed or app not installed), `access_denied` (`403`, no matching workflow rule).
+
+### List installations
+
+```
+GET https://github-app-manager.vercel.app/api/apps/<app_id>/installations
+Authorization: Bearer <GitHub Actions OIDC token>
+```
+
+Returns the app's installations the workflow may request tokens for, in GitHub's shape. The same OIDC and workflow-rule checks as the token exchange apply, and a pinned `installationId` or `installationOwner` limits the list. No app JWT is ever handed out.
+
+```json
+[
+  { "id": 4567, "account": { "login": "acme", "type": "Organization" }, "repository_selection": "all", "permissions": { "contents": "read" } }
+]
+```
 
 The `access_token` is a normal installation token, so it works directly against `https://api.github.com`, with `gh`, and with Octokit. The job needs `permissions: id-token: write` to request the OIDC token.
 
 ## Actions
 
-This repository provides three actions. All of them request the OIDC token and call the exchange endpoint for you. None of them change `GITHUB_TOKEN` or export environment variables, so the rest of the job keeps the normal workflow token.
+This repository provides four actions. All of them request the OIDC token and call the service for you. None of them change `GITHUB_TOKEN` or export environment variables, so the rest of the job keeps the normal workflow token.
 
 | Action | Use it to |
 | --- | --- |
 | `din-vin/github-token@main` | Get the app token as a masked step output. |
 | `din-vin/github-token/cli@main` | Run a shell script with `gh` authenticated as the app. |
 | `din-vin/github-token/nodejs@main` | Run JavaScript with an Octokit client authenticated as the app. |
+| `din-vin/github-token/installations@main` | List the app's installations, for example to build a matrix. |
 
 Common inputs:
 
 | Input | Required | Default | Description |
 | --- | --- | --- | --- |
-| `audience` | yes | | Numeric GitHub App ID from the dashboard. |
+| `app-id` | yes | | The GitHub App ID. |
+| `installation-id` | no | configured / calling repo | Installation to issue the token for. Not used by `installations`. |
 | `token-endpoint` | no | `https://github-app-manager.vercel.app/api/token` | Token exchange endpoint. |
-| `subject-token-audience` | no | endpoint origin | `aud` for the OIDC token. Only set this if the app has its own audience configured. |
+| `audience` | no | endpoint origin | `aud` for the OIDC token. Only set this if the app has its own audience configured. |
 
 ### Exchange: `din-vin/github-token`
 
@@ -78,7 +99,7 @@ Outputs the token, masked in logs. It's only available where you reference it, s
   id: app
   uses: din-vin/github-token@main
   with:
-    audience: "123456"
+    app-id: "123456"
 
 - name: Use it in one step
   run: gh issue list
@@ -95,7 +116,7 @@ Runs `run` with `GH_TOKEN` set to the app token, for that step only.
 ```yaml
 - uses: din-vin/github-token/cli@main
   with:
-    audience: "123456"
+    app-id: "123456"
     run: |
       gh repo list ${{ github.repository_owner }} --limit 20
       gh issue create --title "Opened by the app" --body "Hello"
@@ -109,13 +130,52 @@ Runs `run` through `actions/github-script` with an Octokit client authenticated 
 - id: repos
   uses: din-vin/github-token/nodejs@main
   with:
-    audience: "123456"
+    app-id: "123456"
     run: |
       const { data } = await octokit.rest.apps.listReposAccessibleToInstallation()
       return data.repositories.map((r) => r.full_name)
 
 - run: echo '${{ steps.repos.outputs.result }}'
 ```
+
+### Installations: `din-vin/github-token/installations`
+
+Lists installations, then get a token for each one:
+
+```yaml
+jobs:
+  installations:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    outputs:
+      ids: ${{ steps.list.outputs.installation-ids }}
+    steps:
+      - id: list
+        uses: din-vin/github-token/installations@main
+        with:
+          app-id: "123456"
+
+  sync:
+    needs: installations
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    strategy:
+      matrix:
+        installation-id: ${{ fromJSON(needs.installations.outputs.ids) }}
+    steps:
+      - uses: din-vin/github-token/cli@main
+        with:
+          app-id: "123456"
+          installation-id: ${{ matrix.installation-id }}
+          run: gh api /installation/repositories --jq '.repositories[].full_name'
+```
+
+| Output | Description |
+| --- | --- |
+| `installations` | JSON array of `{ id, account, repository_selection, permissions }`. |
+| `installation-ids` | JSON array of IDs. |
 
 ## Without the actions: inline exchange step
 
@@ -152,7 +212,8 @@ jobs:
             --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:token-exchange' \
             --data-urlencode "subject_token=$subject_token" \
             --data-urlencode 'subject_token_type=urn:ietf:params:oauth:token-type:id_token' \
-            --data-urlencode "audience=$APP_ID" | jq -r '.access_token')
+            --data-urlencode "audience=${TOKEN_ENDPOINT%/api/token}" \
+            --data-urlencode "app_id=$APP_ID" | jq -r '.access_token')
           echo "::add-mask::$access_token"
           echo "access-token=$access_token" >> "$GITHUB_OUTPUT"
 

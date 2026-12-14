@@ -1,0 +1,40 @@
+name: GitHub App installations
+description: List the GitHub App installations this workflow may request tokens for, authenticated with the workflow's OIDC token.
+author: din-vin
+
+branding:
+  icon: list
+  color: gray-dark
+
+inputs:
+  app-id:
+    description: The GitHub App ID.
+    required: true
+  token-endpoint:
+    description: Token exchange endpoint. Installations are listed from the same origin.
+    required: false
+    default: https://github-app-manager.vercel.app/api/token
+  audience:
+    description: '`aud` of the OIDC token. Defaults to the token endpoint origin.'
+    required: false
+    default: ''
+
+outputs:
+  installations:
+    description: 'JSON array of `{ id, account: { login, type }, repository_selection, permissions }`.'
+    value: ${{ steps.list.outputs.installations }}
+  installation-ids:
+    description: JSON array of installation IDs, ready for `fromJSON` in a matrix.
+    value: ${{ steps.list.outputs.installation-ids }}
+
+runs:
+  using: composite
+  steps:
+    - id: list
+      shell: bash
+      env:
+        MODE: installations
+        INPUT_APP_ID: ${{ inputs.app-id }}
+        INPUT_TOKEN_ENDPOINT: ${{ inputs.token-endpoint }}
+        INPUT_AUDIENCE: ${{ inputs.audience }}
+      run: bash "$GITHUB_ACTION_PATH/../scripts/token-exchange.sh"

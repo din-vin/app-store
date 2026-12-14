@@ -57,6 +57,62 @@ async function resolveInstallationId(app: AppConfig, appJwt: string, callerRepos
   return id
 }
 
+export type Installation = {
+  id: number
+  account: { login: string; type: string } | null
+  repository_selection: string
+  permissions: Permissions
+}
+
+type GithubInstallation = {
+  id: number
+  account?: { login: string; type: string } | null
+  repository_selection: string
+  permissions: Permissions
+}
+
+function toInstallation(raw: GithubInstallation): Installation {
+  return {
+    id: raw.id,
+    account: raw.account ? { login: raw.account.login, type: raw.account.type } : null,
+    repository_selection: raw.repository_selection,
+    permissions: raw.permissions,
+  }
+}
+
+/** Installations of the app the service is allowed to issue tokens for, honoring a pinned installation or owner. */
+export async function listInstallations(app: AppConfig, privateKeyPem: string): Promise<Installation[]> {
+  const appJwt = await createAppJwt(app.appId, privateKeyPem)
+  const all: Installation[] = []
+  for (let page = 1; page <= 10; page++) {
+    const batch = await githubJson<GithubInstallation[]>(`/app/installations?per_page=100&page=${page}`, appJwt)
+    all.push(...batch.map(toInstallation))
+    if (batch.length < 100) break
+  }
+  return all.filter((installation) => isInstallationAllowed(app, installation))
+}
+
+function isInstallationAllowed(app: AppConfig, installation: Installation): boolean {
+  if (app.installationId) return installation.id === app.installationId
+  if (app.installationOwner) {
+    return installation.account?.login.toLowerCase() === app.installationOwner.toLowerCase()
+  }
+  return true
+}
+
+async function verifyInstallationId(app: AppConfig, appJwt: string, installationId: number): Promise<number> {
+  const cacheKey = `${app.appId}:installation:${installationId}`
+  const hit = installationIdCache.get(cacheKey)
+  if (hit && hit.expiresAt > Date.now()) return hit.id
+
+  const installation = toInstallation(await githubJson<GithubInstallation>(`/app/installations/${installationId}`, appJwt))
+  if (!isInstallationAllowed(app, installation)) {
+    throw new HTTPException(403, { message: 'Installation is not allowed for this app' })
+  }
+  installationIdCache.set(cacheKey, { id: installation.id, expiresAt: Date.now() + 10 * 60 * 1000 })
+  return installation.id
+}
+
 const tokenCache = new Map<string, { token: string; expiresAt: number }>()
 
 export type TokenGrant = {
@@ -86,11 +142,12 @@ export async function getInstallationAccessToken(
   privateKeyPem: string,
   callerRepository: string,
   grant: TokenGrant,
+  requestedInstallationId?: number,
 ): Promise<{ token: string; expiresAt: number }> {
   const repositories = grant.repositories === '*' ? undefined : [...grant.repositories].sort()
   const cacheKeyBase = [
     app.appId,
-    app.installationId ?? app.installationOwner ?? callerRepository,
+    requestedInstallationId ?? app.installationId ?? app.installationOwner ?? callerRepository,
     repositories?.join(',') ?? '*',
     permissionsKey(grant.permissions),
   ].join(':')
@@ -99,7 +156,9 @@ export async function getInstallationAccessToken(
   if (hit && hit.expiresAt - 60_000 > Date.now()) return hit
 
   const appJwt = await createAppJwt(app.appId, privateKeyPem)
-  const installationId = await resolveInstallationId(app, appJwt, callerRepository)
+  const installationId = requestedInstallationId
+    ? await verifyInstallationId(app, appJwt, requestedInstallationId)
+    : await resolveInstallationId(app, appJwt, callerRepository)
 
   const body: Record<string, unknown> = { permissions: grant.permissions }
   if (repositories) body.repositories = repositories

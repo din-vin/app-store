@@ -34,7 +34,9 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 &subject_token=<GitHub Actions OIDC token>
 &subject_token_type=urn:ietf:params:oauth:token-type:id_token
 &requested_token_type=urn:ietf:params:oauth:token-type:access_token
-&audience=123456`
+&audience=https://github-app-manager.vercel.app
+&app_id=123456
+&installation_id=4567`
 
 const workflowExample = `permissions:
   id-token: write
@@ -44,7 +46,7 @@ steps:
     id: app
     uses: din-vin/github-token@main
     with:
-      audience: "123456"
+      app-id: "123456"
 
   - name: Call GitHub as app 123456
     run: gh issue list --repo acme/infra
@@ -59,8 +61,8 @@ const options = [
   ['workflows[ref].repositories', 'Required. ["*"] for every repository in the installation, or repository names (without owner).'],
   ['workflows[ref].permissions', 'Required. Exact permissions requested for the installation token.'],
   ['audience', 'Optional per-app aud; overrides OIDC_AUDIENCE.'],
-  ['installationId', 'Optional fixed installation ID.'],
-  ['installationOwner', 'Optional org/user login to resolve the installation. Default: the caller repository.'],
+  ['installationId', 'Optional fixed installation ID. Requests for any other installation_id are rejected.'],
+  ['installationOwner', 'Optional org/user login. Only its installation is listed or issued for. Default: the caller repository.'],
 ]
 
 export default function Page() {
