@@ -21,8 +21,9 @@ export const dynamic = 'force-dynamic'
  * for. Each row is `app_id` and `installation_id`. Authenticated with the workflow's
  * OIDC token (`aud` = this service) as a Bearer token. Apps whose rules deny the
  * workflow, or that require a different audience, are omitted. An env pin
- * (`installationId` / `installationOwner`) narrows one app's rows. With no pin,
- * every installation of an allowed app is listed.
+ * (`installationId` / `installationOwner`) narrows one app's rows. The workflow
+ * rule's `installations` does the rest: `own` (the default) is the calling
+ * account, `*` is every installation, and a list is account-login globs.
  */
 export const GET = withErrorHandling(async (req: Request) => {
   const env = proxyEnv()
@@ -35,19 +36,19 @@ export const GET = withErrorHandling(async (req: Request) => {
   const claims = await verifyGithubOidcToken(token, env, audience)
   if (!claims) return oauthError(401, 'invalid_token', 'OIDC token is invalid, expired, or has the wrong audience')
 
-  const authorized = (await loadAllApps(env)).filter(
-    ({ config }) =>
-      normalizeAudience(appAudience(req, env, config.appId)) === normalizeAudience(audience) &&
-      authorizeWorkflow(config, claims).ok,
-  )
+  const authorized = (await loadAllApps(env)).flatMap((app) => {
+    if (normalizeAudience(appAudience(req, env, app.config.appId)) !== normalizeAudience(audience)) return []
+    const decision = authorizeWorkflow(app.config, claims)
+    return decision.ok ? [{ ...app, grant: decision.grant }] : []
+  })
   setSpanAttributes({ 'gh_proxy.authorized_app_count': authorized.length })
 
   const perApp = await Promise.all(
-    authorized.map(async ({ config, loadPrivateKey }) => {
+    authorized.map(async ({ config, loadPrivateKey, grant }) => {
       const appId = config.appId
       try {
         const installations = await withSpan('gh_proxy.list_installations', { 'gh_proxy.app_id': appId }, () =>
-          listInstallations(config, loadPrivateKey()),
+          listInstallations(config, loadPrivateKey(), claims.repository ?? '', grant.installations),
         )
         return installations.map((installation) => listedInstallation(appId, installation))
       } catch (err) {

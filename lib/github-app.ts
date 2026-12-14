@@ -1,7 +1,7 @@
 import { createPrivateKey } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { sign } from 'hono/utils/jwt/jwt'
-import { db } from '@/lib/db'
+import { db, ensureInstallationsColumn } from '@/lib/db'
 import { githubApps, workflowRules } from '@/lib/db/schema'
 import { decryptSecret, secretContext } from '@/lib/crypto'
 
@@ -20,6 +20,9 @@ export type ProxyEnv = {
 
 export type Permissions = Record<string, 'read' | 'write' | 'admin'>
 
+/** `own` is the calling account. `*` is every installation. A list is account-login globs. */
+export type InstallationFilter = 'own' | '*' | string[]
+
 export type WorkflowRule = {
   /** Pattern for the OIDC `job_workflow_ref` claim (the key in the config map). */
   jobWorkflowRef: string
@@ -27,6 +30,8 @@ export type WorkflowRule = {
   repositories: '*' | string[]
   /** Exact permissions requested from GitHub for the installation token. */
   permissions: Permissions
+  /** Which installations this workflow may list and receive tokens for. Omitted means `own`. */
+  installations: InstallationFilter
 }
 
 export type AppConfig = {
@@ -44,6 +49,7 @@ export type AppConfig = {
 export type TokenGrant = {
   repositories: '*' | string[]
   permissions: Permissions
+  installations: InstallationFilter
 }
 
 export class ConfigError extends Error {}
@@ -64,6 +70,7 @@ export class GithubApiError extends Error {
 
 export const WORKFLOW_REF_SHAPE = /^[^/@\s]+\/[^/@\s]+\/.+@.+$/
 const REPO_NAME = /^[A-Za-z0-9_.-]+$/
+const ACCOUNT_GLOB = /^[A-Za-z0-9*-]+$/
 
 export function asPermissions(value: unknown, field: string): Permissions {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) {
@@ -94,6 +101,22 @@ export function asRepositories(value: unknown, field: string): '*' | string[] {
   return value as string[]
 }
 
+/** `"own"`, `"*"`, or account-login globs. `*` matches any run of characters. Omitted means `own`. */
+export function asInstallations(value: unknown, field: string): InstallationFilter {
+  if (value === undefined || value === null || value === 'own') return 'own'
+  if (value === '*') return '*'
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new ConfigError(`${field} must be "own", "*", or a non-empty list of account globs`)
+  }
+  if (value.length === 1 && value[0] === '*') return '*'
+  for (const pattern of value) {
+    if (typeof pattern !== 'string' || !ACCOUNT_GLOB.test(pattern)) {
+      throw new ConfigError(`${field} contains an invalid account glob (letters, digits, "-", and *)`)
+    }
+  }
+  return value
+}
+
 function asWorkflowRules(value: unknown, field: string): WorkflowRule[] {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) {
     throw new ConfigError(`${field} must be a non-empty object keyed by job_workflow_ref`)
@@ -109,6 +132,7 @@ function asWorkflowRules(value: unknown, field: string): WorkflowRule[] {
       jobWorkflowRef: ref,
       repositories: asRepositories(r.repositories, `${at}.repositories`),
       permissions: asPermissions(r.permissions, `${at}.permissions`),
+      installations: asInstallations(r.installations, `${at}.installations`),
     }
   })
 }
@@ -181,12 +205,14 @@ function toWorkflowRule(row: typeof workflowRules.$inferSelect): WorkflowRule {
     jobWorkflowRef: row.jobWorkflowRef,
     repositories: row.repositories.includes('*') ? '*' : row.repositories,
     permissions: row.permissions,
+    installations: asInstallations(row.installations ?? 'own', 'installations'),
   }
 }
 
 export async function resolveApp(appId: string, env: ProxyEnv): Promise<ResolvedApp | undefined> {
   if (!/^\d+$/.test(appId)) return undefined
 
+  await ensureInstallationsColumn()
   const [app] = await db.select().from(githubApps).where(eq(githubApps.appId, appId))
   if (app) {
     const rules = await db.select().from(workflowRules).where(eq(workflowRules.appId, appId))
@@ -210,6 +236,7 @@ export type LazyResolvedApp = { config: AppConfig; loadPrivateKey: () => string 
  * decrypted only on demand, so callers can authorize first and skip work for denied apps.
  */
 export async function loadAllApps(env: ProxyEnv): Promise<LazyResolvedApp[]> {
+  await ensureInstallationsColumn()
   const [appRows, ruleRows] = await Promise.all([db.select().from(githubApps), db.select().from(workflowRules)])
 
   const rulesByApp = new Map<string, WorkflowRule[]>()
@@ -363,20 +390,52 @@ export function listedInstallation(appId: string, installation: Installation): L
   }
 }
 
-/**
- * The same set is listed and issued for. An env pin narrows it. With no pin, every
- * installation of the app is included. A workflow rule is required before this runs.
- */
-function isInstallationAllowed(app: AppConfig, installation: Installation): boolean {
-  if (app.installationId) return installation.id === app.installationId
-  if (app.installationOwner) {
-    return installation.account?.login.toLowerCase() === app.installationOwner.toLowerCase()
+const escapeGlob = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** `*` matches any run of characters. Comparison is case-insensitive, like GitHub logins. */
+function matchesAccountGlob(login: string, pattern: string): boolean {
+  const body = pattern.toLowerCase().split('*').map(escapeGlob).join('.*')
+  return new RegExp(`^${body}$`).test(login.toLowerCase())
+}
+
+function accountAllowed(filter: InstallationFilter, login: string, callerRepository: string): boolean {
+  if (filter === '*') return true
+  const account = login.toLowerCase()
+  if (!account) return false
+  if (filter === 'own') {
+    const owner = callerRepository.split('/')[0]?.toLowerCase() ?? ''
+    return owner.length > 0 && account === owner
   }
-  return true
+  return filter.some((pattern) => matchesAccountGlob(account, pattern))
+}
+
+/**
+ * An app pin narrows the set, then the workflow rule does. `own` is the calling
+ * account, `*` is every installation, and a list is account-login globs.
+ */
+function isInstallationAllowed(
+  app: AppConfig,
+  installation: Installation,
+  callerRepository: string,
+  filter: InstallationFilter,
+): boolean {
+  if (app.installationId && installation.id !== app.installationId) return false
+  if (
+    app.installationOwner &&
+    installation.account?.login.toLowerCase() !== app.installationOwner.toLowerCase()
+  ) {
+    return false
+  }
+  return accountAllowed(filter, installation.account?.login ?? '', callerRepository)
 }
 
 /** Installations the workflow may list and request tokens for. */
-export async function listInstallations(app: AppConfig, privateKeyPem: string): Promise<Installation[]> {
+export async function listInstallations(
+  app: AppConfig,
+  privateKeyPem: string,
+  callerRepository: string,
+  filter: InstallationFilter,
+): Promise<Installation[]> {
   const appJwt = await createAppJwt(app.appId, privateKeyPem)
   const all: Installation[] = []
   for (let page = 1; page <= 10; page++) {
@@ -384,7 +443,7 @@ export async function listInstallations(app: AppConfig, privateKeyPem: string): 
     all.push(...batch.map(toInstallation))
     if (batch.length < 100) break
   }
-  return all.filter((installation) => isInstallationAllowed(app, installation))
+  return all.filter((installation) => isInstallationAllowed(app, installation, callerRepository, filter))
 }
 
 const installationCache = new Map<string, { installation: Installation; expiresAt: number }>()
@@ -393,7 +452,13 @@ const installationCache = new Map<string, { installation: Installation; expiresA
  * Only GitHub's installation facts are cached; the allow check runs against the
  * current app config on every call, so owner/installation pin changes apply immediately.
  */
-async function verifyInstallationId(app: AppConfig, appJwt: string, installationId: number): Promise<number> {
+async function verifyInstallationId(
+  app: AppConfig,
+  appJwt: string,
+  installationId: number,
+  callerRepository: string,
+  filter: InstallationFilter,
+): Promise<number> {
   const cacheKey = `${app.appId}:${installationId}`
   let installation = installationCache.get(cacheKey)
   if (!installation || installation.expiresAt <= Date.now()) {
@@ -401,7 +466,7 @@ async function verifyInstallationId(app: AppConfig, appJwt: string, installation
     installation = { installation: fetched, expiresAt: Date.now() + 10 * 60 * 1000 }
     installationCache.set(cacheKey, installation)
   }
-  if (!isInstallationAllowed(app, installation.installation)) {
+  if (!isInstallationAllowed(app, installation.installation, callerRepository, filter)) {
     throw new GithubApiError(403, 'Installation is not allowed for this app')
   }
   return installation.installation.id
@@ -442,10 +507,15 @@ export async function getInstallationAccessToken(
   ].join(':')
 
   const appJwt = await createAppJwt(app.appId, privateKeyPem)
-  // Authorize the installation before any cache hit so a cached token never outlives a pin change.
-  const installationId = requestedInstallationId
-    ? await verifyInstallationId(app, appJwt, requestedInstallationId)
-    : await resolveInstallationId(app, appJwt, callerRepository)
+  // Authorize the installation before any cache hit so a cached token never outlives a rule or pin change.
+  const candidate = requestedInstallationId ?? (await resolveInstallationId(app, appJwt, callerRepository))
+  const installationId = await verifyInstallationId(
+    app,
+    appJwt,
+    candidate,
+    callerRepository,
+    grant.installations,
+  )
 
   const hit = tokenCache.get(cacheKeyBase)
   if (hit && hit.expiresAt - 60_000 > Date.now()) return hit

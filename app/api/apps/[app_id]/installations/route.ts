@@ -8,8 +8,9 @@ export const dynamic = 'force-dynamic'
 /**
  * GET /api/apps/:app_id/installations — flat `{ app_id, installation_id }` rows
  * for that app, when the workflow is allowed to use it. The same set can be
- * passed as `installation_id` to the token exchange. An env pin narrows the rows;
- * otherwise every installation is listed.
+ * passed as `installation_id` to the token exchange. An env pin narrows the rows.
+ * The workflow rule's `installations` selects the calling account, every
+ * installation, or account-login globs.
  */
 export const GET = withErrorHandling(
   async (req: Request, { params }: { params: Promise<{ app_id: string }> }) => {
@@ -28,7 +29,7 @@ export const GET = withErrorHandling(
 
     try {
       const installations = await withSpan('gh_proxy.list_installations', { 'gh_proxy.app_id': appId }, () =>
-        listInstallations(caller.config, caller.privateKey),
+        listInstallations(caller.config, caller.privateKey, caller.claims.repository ?? '', caller.grant.installations),
       )
       setSpanAttributes({ 'gh_proxy.decision': 'allow' })
       return Response.json(

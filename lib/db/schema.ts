@@ -40,6 +40,8 @@ export const workflowRules = pgTable(
     jobWorkflowRef: text('job_workflow_ref').notNull(),
     repositories: jsonb('repositories').$type<string[]>().notNull(),
     permissions: jsonb('permissions').$type<Permissions>().notNull(),
+    /** `"own"`, `"*"`, or account-login globs. Null means the calling account only. */
+    installations: jsonb('installations').$type<'own' | '*' | string[]>(),
     createdBy: text('created_by').notNull(),
     createdAt: timestamp('created_at').notNull().defaultNow(),
     updatedAt: timestamp('updated_at').notNull().defaultNow(),
