@@ -404,6 +404,8 @@ export function listedInstallation(appId: string, installation: Installation): L
 function matchesAccountGlob(login: string, pattern: string): boolean {
   const text = login.toLowerCase()
   const glob = pattern.toLowerCase()
+  // GitHub account logins are at most 39 characters. Anything longer is not a login we match.
+  if (text.length > 39 || glob.length > MAX_ACCOUNT_GLOB_LENGTH) return false
   let textIndex = 0
   let globIndex = 0
   let star = -1
