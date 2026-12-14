@@ -1,0 +1,63 @@
+'use server'
+
+import { revalidatePath } from 'next/cache'
+import { and, eq } from 'drizzle-orm'
+import { db } from '@/lib/db'
+import { workflowRules } from '@/lib/db/schema'
+import { requireManagedApp } from '@/lib/github-identity'
+import { ConfigError, WORKFLOW_REF_SHAPE, asPermissions, asRepositories, type Permissions } from '@/lib/gh-proxy/config'
+import { LEVEL_RANK } from '@/lib/presets'
+
+export type RuleState = { error?: string; saved?: string }
+
+export async function saveRule(appId: string, _prev: RuleState, formData: FormData): Promise<RuleState> {
+  const { identity, app } = await requireManagedApp(appId)
+
+  const ref = String(formData.get('ref') ?? '').trim()
+  if (ref.length > 300 || !WORKFLOW_REF_SHAPE.test(ref)) {
+    return { error: 'Use the form owner/repo/.github/workflows/file.yml@refs/heads/main' }
+  }
+
+  const repositories =
+    formData.get('scope') === 'all'
+      ? ['*']
+      : String(formData.get('repositories') ?? '')
+          .split(/[\s,]+/)
+          .filter(Boolean)
+
+  // Only permissions the app itself holds can be granted, never above the app's level.
+  const permissions: Permissions = {}
+  for (const [name, appLevel] of Object.entries(app.permissions)) {
+    const level = formData.get(`perm:${name}`)
+    if (level !== 'read' && level !== 'write' && level !== 'admin') continue
+    if (LEVEL_RANK[level] > LEVEL_RANK[appLevel]) return { error: `${name} cannot exceed ${appLevel}` }
+    permissions[name] = level
+  }
+
+  try {
+    asRepositories(repositories, 'Repositories')
+    asPermissions(permissions, 'Permissions')
+  } catch (error) {
+    if (error instanceof ConfigError) return { error: error.message }
+    throw error
+  }
+
+  await db
+    .insert(workflowRules)
+    .values({ appId, jobWorkflowRef: ref, repositories, permissions, createdBy: identity.userId })
+    .onConflictDoUpdate({
+      target: [workflowRules.appId, workflowRules.jobWorkflowRef],
+      set: { repositories, permissions, updatedAt: new Date() },
+    })
+
+  revalidatePath(`/apps/${appId}`)
+  return { saved: ref }
+}
+
+export async function deleteRule(appId: string, formData: FormData) {
+  await requireManagedApp(appId)
+  const id = Number(formData.get('id'))
+  if (!Number.isSafeInteger(id)) return
+  await db.delete(workflowRules).where(and(eq(workflowRules.appId, appId), eq(workflowRules.id, id)))
+  revalidatePath(`/apps/${appId}`)
+}

@@ -1,0 +1,127 @@
+import { Suspense } from 'react'
+import Link from 'next/link'
+import { eq } from 'drizzle-orm'
+import { db } from '@/lib/db'
+import { workflowRules } from '@/lib/db/schema'
+import { requireManagedApp } from '@/lib/github-identity'
+import { PermissionBadges } from '@/components/permission-badges'
+import { RuleForm } from '@/components/rule-form'
+import { WorkflowSuggestions } from '@/components/workflow-suggestions'
+import { Button } from '@/components/ui/button'
+import { deleteRule, saveRule } from './actions'
+
+export default async function AppConfigPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ appId: string }>
+  searchParams: Promise<{ ref?: string; repo?: string; installed?: string }>
+}) {
+  const [{ appId }, query] = await Promise.all([params, searchParams])
+  const { app } = await requireManagedApp(appId)
+  const rules = await db
+    .select()
+    .from(workflowRules)
+    .where(eq(workflowRules.appId, appId))
+    .orderBy(workflowRules.jobWorkflowRef)
+
+  const editing = query.ref ? rules.find((r) => r.jobWorkflowRef === query.ref) : undefined
+  const defaults = {
+    ref: query.ref ?? '',
+    repositories: editing ? editing.repositories.join(', ') : (query.repo ?? ''),
+    permissions: editing?.permissions ?? {},
+  }
+
+  return (
+    <main className="mx-auto flex max-w-3xl flex-col gap-10 px-6 py-12">
+      <header className="flex flex-col gap-3">
+        <Link href="/apps" className="text-sm text-muted-foreground hover:text-foreground">
+          &larr; All apps
+        </Link>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-col gap-1">
+            <h1 className="text-2xl font-semibold tracking-tight">{app.name}</h1>
+            <p className="font-mono text-xs text-muted-foreground">
+              {app.ownerLogin} &middot; app {app.appId} &middot; proxy /api/{app.appId}/*
+            </p>
+          </div>
+          <div className="flex gap-4 text-sm">
+            <a href={`${app.htmlUrl}/installations/new`} className="underline">
+              Install / repositories
+            </a>
+            <a href={app.htmlUrl} className="underline">
+              View on GitHub
+            </a>
+          </div>
+        </div>
+        {query.installed && (
+          <p role="status" className="rounded-md border border-border p-3 text-sm">
+            Installed. Now choose which workflows can request tokens from this app.
+          </p>
+        )}
+        <PermissionBadges permissions={app.permissions} />
+      </header>
+
+      <section className="flex flex-col gap-3" aria-labelledby="rules-heading">
+        <h2 id="rules-heading" className="text-lg font-semibold">
+          Allowed workflows
+        </h2>
+        {rules.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No workflows yet. Every OIDC request is denied until you add one.</p>
+        ) : (
+          <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
+            {rules.map((rule) => (
+              <li key={rule.id} className="flex flex-col gap-2 p-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <span className="min-w-0 break-all font-mono text-xs">{rule.jobWorkflowRef}</span>
+                  <div className="flex items-center gap-3">
+                    <Link href={`?ref=${encodeURIComponent(rule.jobWorkflowRef)}#rule`} className="text-sm underline">
+                      Edit
+                    </Link>
+                    <form action={deleteRule.bind(null, appId)}>
+                      <input type="hidden" name="id" value={rule.id} />
+                      <Button type="submit" variant="ghost" size="sm" className="text-destructive">
+                        Remove
+                      </Button>
+                    </form>
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Repositories:{' '}
+                  <span className="font-mono">
+                    {rule.repositories.includes('*') ? 'all installed' : rule.repositories.join(', ')}
+                  </span>
+                </p>
+                <PermissionBadges permissions={rule.permissions} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section id="rule" className="flex scroll-mt-6 flex-col gap-4" aria-labelledby="rule-heading">
+        <h2 id="rule-heading" className="text-lg font-semibold">
+          {editing ? 'Edit workflow' : 'Add workflow'}
+        </h2>
+        <RuleForm
+          key={`${defaults.ref}|${defaults.repositories}`}
+          action={saveRule.bind(null, appId)}
+          appPermissions={app.permissions}
+          defaults={defaults}
+        />
+      </section>
+
+      <section className="flex flex-col gap-3" aria-labelledby="suggest-heading">
+        <div className="flex flex-col gap-1">
+          <h2 id="suggest-heading" className="text-lg font-semibold">
+            Suggested workflows
+          </h2>
+          <p className="text-sm text-muted-foreground">Found in repositories this app is installed on.</p>
+        </div>
+        <Suspense fallback={<p className="text-sm text-muted-foreground">Scanning repositories...</p>}>
+          <WorkflowSuggestions app={app} configuredRefs={rules.map((r) => r.jobWorkflowRef)} />
+        </Suspense>
+      </section>
+    </main>
+  )
+}

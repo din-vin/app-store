@@ -2,16 +2,25 @@ import { CodeBlock } from '@/components/code-block'
 
 const configExample = `GITHUB_APPS='{
   "123456": {
-    "allowedSubjects": [
-      "repo:acme/infra:ref:refs/heads/main",
-      "repo:acme/*:environment:production"
-    ],
-    "installationOwner": "acme"
+    "installationOwner": "acme",
+    "workflows": {
+      "acme/platform/.github/workflows/release.yml@refs/heads/main": {
+        "repositories": ["*"],
+        "permissions": { "contents": "read", "checks": "write" }
+      },
+      "acme/platform/.github/workflows/lint.yml@refs/tags/v*": {
+        "repositories": ["platform", "infra"],
+        "permissions": { "contents": "read" }
+      }
+    }
   },
   "789012": {
-    "allowedSubjects": ["repo:acme/release-bot:*"],
-    "scopeToCallerRepository": true,
-    "permissions": { "contents": "write", "pull_requests": "write" }
+    "workflows": {
+      "acme/infra/.github/workflows/deploy.yml@refs/heads/main": {
+        "repositories": ["infra"],
+        "permissions": { "contents": "write", "pull_requests": "write" }
+      }
+    }
   }
 }'
 OIDC_AUDIENCE=https://your-proxy.vercel.app
@@ -30,12 +39,15 @@ steps:
         https://your-proxy.vercel.app/api/123456/repos/acme/infra/issues`
 
 const options = [
-  ['allowedSubjects', 'Required. OIDC sub patterns allowed for this app. * matches within one : segment.'],
+  [
+    'workflows',
+    'Required. Map of job_workflow_ref -> rule. Exact keys match first, then patterns (* stays within a path segment, ** matches anything). Unmatched workflows are denied.',
+  ],
+  ['workflows[ref].repositories', 'Required. ["*"] for every repository in the installation, or repository names (without owner).'],
+  ['workflows[ref].permissions', 'Required. Exact permissions requested for the installation token.'],
   ['audience', 'Optional per-app aud; overrides OIDC_AUDIENCE.'],
   ['installationId', 'Optional fixed installation ID.'],
   ['installationOwner', 'Optional org/user login to resolve the installation. Default: the caller repository.'],
-  ['scopeToCallerRepository', 'Optional. Limit the token to the calling repository.'],
-  ['permissions', 'Optional. Downscope token permissions.'],
 ]
 
 export default function Page() {
@@ -45,9 +57,10 @@ export default function Page() {
         <p className="font-mono text-sm text-muted-foreground">/api/:appId/*</p>
         <h1 className="text-balance text-3xl font-semibold tracking-tight">GitHub OIDC App Proxy</h1>
         <p className="text-pretty leading-relaxed text-muted-foreground">
-          Workflows authenticate with their GitHub Actions OIDC token. If the token&apos;s subject is allowed for the
-          requested app, the request is forwarded to <code className="font-mono">api.github.com</code> with an
-          installation token for that GitHub App.
+          Workflows authenticate with their GitHub Actions OIDC token. If the token&apos;s{' '}
+          <code className="font-mono">job_workflow_ref</code> matches a rule for the requested app, the request is
+          forwarded to <code className="font-mono">api.github.com</code> with an installation token limited to that
+          rule&apos;s repositories and permissions.
         </p>
       </header>
 

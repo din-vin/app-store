@@ -1,0 +1,48 @@
+import { pgTable, text, timestamp, jsonb, serial, uniqueIndex } from 'drizzle-orm/pg-core'
+import type { Permissions } from '@/lib/gh-proxy/config'
+
+// User IDs in these tables are Auth0 `sub` values (e.g. `github|123`).
+
+/** GitHub Apps created through the manifest flow. Secrets are AES-256-GCM encrypted. */
+export const githubApps = pgTable('github_apps', {
+  appId: text('app_id').primaryKey(),
+  slug: text('slug').notNull(),
+  name: text('name').notNull(),
+  ownerLogin: text('owner_login').notNull(),
+  ownerType: text('owner_type').notNull(),
+  htmlUrl: text('html_url').notNull(),
+  clientId: text('client_id').notNull(),
+  clientSecretEnc: text('client_secret_enc').notNull(),
+  webhookSecretEnc: text('webhook_secret_enc'),
+  privateKeyEnc: text('private_key_enc').notNull(),
+  permissions: jsonb('permissions').$type<Permissions>().notNull(),
+  presets: jsonb('presets').$type<string[]>().notNull(),
+  createdBy: text('created_by').notNull(),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+})
+
+/** One-time CSRF state for an in-flight manifest creation. */
+export const manifestStates = pgTable('manifest_states', {
+  state: text('state').primaryKey(),
+  userId: text('user_id').notNull(),
+  ownerLogin: text('owner_login').notNull(),
+  ownerType: text('owner_type').notNull(),
+  presets: jsonb('presets').$type<string[]>().notNull(),
+  expiresAt: timestamp('expires_at').notNull(),
+})
+
+/** job_workflow_ref -> token grant, per app. `repositories` is ["*"] or repository names. */
+export const workflowRules = pgTable(
+  'workflow_rules',
+  {
+    id: serial('id').primaryKey(),
+    appId: text('app_id').notNull(),
+    jobWorkflowRef: text('job_workflow_ref').notNull(),
+    repositories: jsonb('repositories').$type<string[]>().notNull(),
+    permissions: jsonb('permissions').$type<Permissions>().notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('workflow_rules_app_ref').on(t.appId, t.jobWorkflowRef)],
+)

@@ -1,7 +1,7 @@
 import { createPrivateKey } from 'node:crypto'
 import { sign } from 'hono/utils/jwt/jwt'
 import { HTTPException } from 'hono/http-exception'
-import { GITHUB_API_ORIGIN, type AppConfig } from './config'
+import { GITHUB_API_ORIGIN, type AppConfig, type Permissions } from './config'
 
 const GITHUB_HEADERS = {
   accept: 'application/vnd.github+json',
@@ -20,7 +20,7 @@ function toPkcs8(appId: string, pem: string): string {
   return converted
 }
 
-async function createAppJwt(appId: string, privateKeyPem: string): Promise<string> {
+export async function createAppJwt(appId: string, privateKeyPem: string): Promise<string> {
   const now = Math.floor(Date.now() / 1000)
   return sign({ iat: now - 60, exp: now + 9 * 60, iss: appId }, toPkcs8(appId, privateKeyPem), 'RS256')
 }
@@ -59,15 +59,32 @@ async function resolveInstallationId(app: AppConfig, appJwt: string, callerRepos
 
 const tokenCache = new Map<string, { token: string; expiresAt: number }>()
 
-/** Returns a (cached) installation access token for the app. */
+export type TokenGrant = {
+  repositories: '*' | string[]
+  permissions: Permissions
+}
+
+function permissionsKey(permissions: Permissions): string {
+  return Object.keys(permissions)
+    .sort()
+    .map((name) => `${name}=${permissions[name]}`)
+    .join(',')
+}
+
+/** Returns a (cached) installation access token for the app with the given grant. */
 export async function getInstallationToken(
   app: AppConfig,
   privateKeyPem: string,
   callerRepository: string,
+  grant: TokenGrant,
 ): Promise<string> {
-  const repoName = callerRepository.split('/')[1]
-  const scopedRepo = app.scopeToCallerRepository ? repoName : undefined
-  const cacheKeyBase = `${app.appId}:${app.installationId ?? app.installationOwner ?? callerRepository}:${scopedRepo ?? '*'}`
+  const repositories = grant.repositories === '*' ? undefined : [...grant.repositories].sort()
+  const cacheKeyBase = [
+    app.appId,
+    app.installationId ?? app.installationOwner ?? callerRepository,
+    repositories?.join(',') ?? '*',
+    permissionsKey(grant.permissions),
+  ].join(':')
 
   const hit = tokenCache.get(cacheKeyBase)
   if (hit && hit.expiresAt - 60_000 > Date.now()) return hit.token
@@ -75,9 +92,8 @@ export async function getInstallationToken(
   const appJwt = await createAppJwt(app.appId, privateKeyPem)
   const installationId = await resolveInstallationId(app, appJwt, callerRepository)
 
-  const body: Record<string, unknown> = {}
-  if (scopedRepo) body.repositories = [scopedRepo]
-  if (app.permissions) body.permissions = app.permissions
+  const body: Record<string, unknown> = { permissions: grant.permissions }
+  if (repositories) body.repositories = repositories
 
   const { token, expires_at } = await githubJson<{ token: string; expires_at: string }>(
     `/app/installations/${installationId}/access_tokens`,
