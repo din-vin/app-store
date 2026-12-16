@@ -10,7 +10,8 @@ type AppRow = typeof githubApps.$inferSelect
 /**
  * Page loads and token requests all refresh an app from GitHub. Reusing a recent result (and sharing an
  * in-flight one) keeps one signed-in user or caller from fanning out into repeated GitHub /app calls
- * that burn each app's rate limit. A failure is remembered only briefly so recovery is quick.
+ * that burn each app's rate limit. A refresh stays shared until it settles, so refreshes never overlap;
+ * the reuse window then starts, and is short after a failure so recovery is quick.
  *
  * A reused result is bound to the owner in the database row it was computed from. When another instance
  * has since recorded a transfer, the stored owner differs and the app is refreshed from GitHub instead,
@@ -31,11 +32,12 @@ export function syncAppOwner(app: AppRow): Promise<AppRow> {
   if (hit && hit.expiresAt > Date.now() && hit.owner === ownerKey(app)) return hit.row
 
   const row = syncAppOwnerNow(app)
-  const entry = { row, owner: ownerKey(app), expiresAt: Date.now() + SYNC_TTL_MS }
+  const entry = { row, owner: ownerKey(app), expiresAt: Number.POSITIVE_INFINITY }
   recentSyncs.set(app.appId, entry)
   row.then(
     (synced) => {
       entry.owner = ownerKey(synced)
+      entry.expiresAt = Date.now() + SYNC_TTL_MS
     },
     () => {
       entry.expiresAt = Date.now() + FAILED_SYNC_TTL_MS
@@ -58,6 +60,7 @@ async function syncAppOwnerNow(app: AppRow): Promise<AppRow> {
         authorization: `Bearer ${jwt}`,
       },
       cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
     })
     if (!res.ok) throw new Error(`GitHub /app responded ${res.status}`)
     const body = (await res.json()) as {
