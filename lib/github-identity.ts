@@ -245,8 +245,10 @@ export function canManageApp(identity: GithubIdentity, app: { ownerLogin: string
 
 export async function listManagedApps(identity: GithubIdentity) {
   const stored = await db.select().from(githubApps).orderBy(githubApps.createdAt)
-  const apps = await Promise.all(stored.map(syncAppOwner))
-  return apps.filter((app) => canManageApp(identity, app))
+  const results = await Promise.allSettled(stored.map(syncAppOwner))
+  return results.flatMap((result) =>
+    result.status === 'fulfilled' && canManageApp(identity, result.value) ? [result.value] : [],
+  )
 }
 
 /** 404s unless the signed-in user administers the app's owner account. */
