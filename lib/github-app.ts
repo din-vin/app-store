@@ -588,7 +588,7 @@ export async function getInstallationAccessToken(
   const permissions =
     grant.permissions === '*'
       ? (installation?.permissions ?? {})
-      : withInstallationInsights(grant.permissions, installation?.permissions)
+      : grant.permissions
   const cacheKey = `${cacheKeyBase}:${permissionsKey(unrestricted ? '*' : permissions)}`
 
   const hit = tokenCache.get(cacheKey)
@@ -606,23 +606,4 @@ export async function getInstallationAccessToken(
   const entry = { token, expiresAt: new Date(expires_at).getTime(), permissions }
   tokenCache.set(cacheKey, entry)
   return entry
-}
-
-const PERMISSION_RANK = { read: 1, write: 2, admin: 3 } as const
-
-/**
- * A saved full-read rule predates Organization API insights. GitHub only puts a
- * permission on the installation token when the token request names it, so a
- * rule that already reads the rest of the organization also requests
- * `organization_api_insights` when this installation has accepted it.
- */
-export function withInstallationInsights(granted: Permissions, installation: Permissions | undefined): Permissions {
-  const level = installation?.organization_api_insights
-  if (!level || granted.organization_api_insights) return granted
-  const organizationReads = Object.entries(granted).filter(([name]) => name.startsWith('organization_')).length
-  // A full-read rule has the whole organization surface, or dozens of permissions.
-  // A narrow rule stays narrow.
-  if (organizationReads < 8 && Object.keys(granted).length < 15) return granted
-  const access = PERMISSION_RANK[level] < PERMISSION_RANK.read ? level : 'read'
-  return { ...granted, organization_api_insights: access }
 }
