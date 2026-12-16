@@ -62,13 +62,22 @@ export async function saveRule(appId: string, _prev: RuleState, formData: FormDa
     throw error
   }
 
+  const allPermissions = formData.get('all_permissions') === 'true'
   await ensureInstallationsColumn()
   await db
     .insert(workflowRules)
-    .values({ appId, jobWorkflowRef: ref, repositories, permissions, installations, createdBy: identity.userId })
+    .values({
+      appId,
+      jobWorkflowRef: ref,
+      repositories,
+      permissions,
+      allPermissions,
+      installations,
+      createdBy: identity.userId,
+    })
     .onConflictDoUpdate({
       target: [workflowRules.appId, workflowRules.jobWorkflowRef],
-      set: { repositories, permissions, installations, updatedAt: new Date() },
+      set: { repositories, permissions, allPermissions, installations, updatedAt: new Date() },
     })
 
   revalidatePath(`/apps/${appId}`)

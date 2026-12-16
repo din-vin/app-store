@@ -28,8 +28,8 @@ export type WorkflowRule = {
   jobWorkflowRef: string
   /** `"*"` = every repository in the installation, otherwise repository names. */
   repositories: '*' | string[]
-  /** Exact permissions requested from GitHub for the installation token. */
-  permissions: Permissions
+  /** Exact permissions requested for the token, or `*` for every permission the installation has. */
+  permissions: Permissions | '*'
   /** Which installations this workflow may list and receive tokens for. Omitted means `own`. */
   installations: InstallationFilter
 }
@@ -48,7 +48,7 @@ export type AppConfig = {
 
 export type TokenGrant = {
   repositories: '*' | string[]
-  permissions: Permissions
+  permissions: Permissions | '*'
   installations: InstallationFilter
 }
 
@@ -74,7 +74,8 @@ const ACCOUNT_GLOB = /^[A-Za-z0-9*-]+$/
 const MAX_ACCOUNT_GLOBS = 20
 const MAX_ACCOUNT_GLOB_LENGTH = 64
 
-export function asPermissions(value: unknown, field: string): Permissions {
+export function asPermissions(value: unknown, field: string): Permissions | '*' {
+  if (value === '*' || value === 'all') return '*'
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) {
     throw new ConfigError(`${field} must be a non-empty object`)
   }
@@ -211,7 +212,7 @@ function toWorkflowRule(row: typeof workflowRules.$inferSelect): WorkflowRule {
   return {
     jobWorkflowRef: row.jobWorkflowRef,
     repositories: row.repositories.includes('*') ? '*' : row.repositories,
-    permissions: row.permissions,
+    permissions: row.allPermissions ? '*' : row.permissions,
     installations: asInstallations(row.installations ?? 'own', 'installations'),
   }
 }
@@ -506,7 +507,8 @@ async function verifyInstallationId(
 
 const tokenCache = new Map<string, { token: string; expiresAt: number; permissions: Permissions }>()
 
-function permissionsKey(permissions: Permissions): string {
+function permissionsKey(permissions: Permissions | '*'): string {
+  if (permissions === '*') return '*'
   return Object.keys(permissions)
     .sort()
     .map((name) => `${name}=${permissions[name]}`)
@@ -549,13 +551,17 @@ export async function getInstallationAccessToken(
     grant.installations,
   )
   const installation = installationCache.get(`${app.appId}:${installationId}`)?.installation
-  const permissions = withInstallationInsights(grant.permissions, installation?.permissions)
-  const cacheKey = `${cacheKeyBase}:${permissionsKey(permissions)}`
+  const unrestricted = grant.permissions === '*'
+  const permissions = unrestricted
+    ? (installation?.permissions ?? {})
+    : withInstallationInsights(grant.permissions, installation?.permissions)
+  const cacheKey = `${cacheKeyBase}:${permissionsKey(unrestricted ? '*' : permissions)}`
 
   const hit = tokenCache.get(cacheKey)
   if (hit && hit.expiresAt - 60_000 > Date.now()) return hit
 
-  const body: Record<string, unknown> = { permissions }
+  const body: Record<string, unknown> = {}
+  if (!unrestricted) body.permissions = permissions
   if (repositories) body.repositories = repositories
 
   const { token, expires_at } = await githubJson<{ token: string; expires_at: string }>(

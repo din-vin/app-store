@@ -37,6 +37,7 @@ type Props = {
     ref: string
     repositories: string
     permissions: Permissions
+    allPermissions: boolean
     installationMode: 'own' | 'all' | 'patterns'
     installationPatterns: string
   }
@@ -47,6 +48,7 @@ export function RuleForm({ action, appPermissions, defaults }: Props) {
   const [scope, setScope] = useState(defaults.repositories === '*' ? 'all' : 'selected')
   const [installations, setInstallations] = useState(defaults.installationMode)
   const [permissions, setPermissions] = useState<Permissions>(defaults.permissions)
+  const [allPermissions, setAllPermissions] = useState(defaults.allPermissions)
   const permissionNames = Object.keys(appPermissions).sort()
   const presets = PRESETS.map((p) => capPreset(p, appPermissions)).filter((p) => Object.keys(p.permissions).length > 0)
 
@@ -192,7 +194,22 @@ export function RuleForm({ action, appPermissions, defaults }: Props) {
 
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-2 text-sm font-medium">Token permissions</legend>
-        <div className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            name="all_permissions"
+            value="true"
+            checked={allPermissions}
+            onChange={(e) => setAllPermissions(e.target.checked)}
+            className="size-4 accent-primary"
+          />
+          Every permission the installation has
+        </label>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          The token is not limited to the list below. A workflow can ask for the same thing with{' '}
+          <code className="font-mono">permissions: all</code>.
+        </p>
+        <div className={`grid gap-x-6 gap-y-2 sm:grid-cols-2 ${allPermissions ? 'hidden' : ''}`}>
           {permissionNames.map((name) => {
             const max = appPermissions[name]
             const allowed = LEVELS.slice(0, LEVELS.indexOf(max) + 1)

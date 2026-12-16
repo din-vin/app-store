@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm'
-import { db } from '@/lib/db'
+import { db, ensureInstallationsColumn } from '@/lib/db'
 import { githubApps, workflowRules } from '@/lib/db/schema'
 import { decryptSecret, secretContext } from '@/lib/crypto'
 import { createAppJwt, type Permissions } from '@/lib/github-app'
@@ -15,6 +15,7 @@ const lastChecked = new Map<string, number>()
  * for the owner. Updates the stored owner when it changed; returns the current row.
  */
 export async function syncAppOwner(app: AppRow): Promise<AppRow> {
+  await ensureInstallationsColumn()
   const checkedAt = lastChecked.get(app.appId)
   if (checkedAt && Date.now() - checkedAt < SYNC_INTERVAL_MS) return app
 
@@ -36,16 +37,18 @@ export async function syncAppOwner(app: AppRow): Promise<AppRow> {
       permissions?: Permissions
     }
     lastChecked.set(app.appId, Date.now())
+    const permissions = body.permissions ?? app.permissions
     await grantNewAppPermissions(app, body.permissions)
+    const synced = { ...app, permissions }
     const owner = body.owner
-    if (!owner || (owner.login === app.ownerLogin && owner.type === app.ownerType)) return app
+    if (!owner || (owner.login === app.ownerLogin && owner.type === app.ownerType)) return synced
 
     const [updated] = await db
       .update(githubApps)
       .set({ ownerLogin: owner.login, ownerType: owner.type })
       .where(eq(githubApps.appId, app.appId))
       .returning()
-    return updated ?? app
+    return updated ? { ...updated, permissions } : synced
   } catch (error) {
     console.error('[apps] unable to sync owner for app', app.appId, error)
     return app

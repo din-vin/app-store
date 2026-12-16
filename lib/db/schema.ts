@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, jsonb, serial, uniqueIndex } from 'drizzle-orm/pg-core'
+import { boolean, pgTable, text, timestamp, jsonb, serial, uniqueIndex } from 'drizzle-orm/pg-core'
 import type { Permissions } from '@/lib/github-app'
 
 // User IDs in these tables are Auth0 `sub` values (e.g. `github|123`).
@@ -40,6 +40,8 @@ export const workflowRules = pgTable(
     jobWorkflowRef: text('job_workflow_ref').notNull(),
     repositories: jsonb('repositories').$type<string[]>().notNull(),
     permissions: jsonb('permissions').$type<Permissions>().notNull(),
+    /** When true, the installation token is not limited to `permissions`. */
+    allPermissions: boolean('all_permissions').notNull().default(false),
     /** `"own"`, `"*"`, or account-login globs. Null means the calling account only. */
     installations: jsonb('installations').$type<'own' | '*' | string[]>(),
     createdBy: text('created_by').notNull(),

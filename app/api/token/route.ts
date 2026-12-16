@@ -48,6 +48,8 @@ function toScope(permissions: Permissions): string {
  * token (`subject_token`) for a GitHub App installation access token.
  *
  * - `app_id` (required): the GitHub App ID.
+ * - `permissions` (optional): `all` issues every permission the installation has.
+ *   Otherwise the workflow rule's permission list is used.
  * - `installation_id` (optional): the installation to issue for. It must match the
  *   workflow rule's `installations` (`own`, `*`, or account globs) and any app pin.
  *   Defaults to the app's configured installation, else the installation on the
@@ -92,10 +94,13 @@ export const POST = withErrorHandling(async (req: Request) => {
   const caller = await authorizeCaller(req, env, appId, params.subject_token, 400)
   if (!caller.ok) return caller.response
 
+  const askAll = params.permissions === 'all' || params.permissions === '*'
+  const grant = askAll || caller.grant.permissions === '*' ? { ...caller.grant, permissions: '*' as const } : caller.grant
+
   let issued: { token: string; expiresAt: number; permissions: Permissions }
   try {
     issued = await withSpan('gh_proxy.installation_token', { 'gh_proxy.app_id': appId }, () =>
-      getInstallationAccessToken(caller.config, caller.privateKey, caller.claims.repository, caller.grant, installationId),
+      getInstallationAccessToken(caller.config, caller.privateKey, caller.claims.repository, grant, installationId),
     )
   } catch (err) {
     if (err instanceof GithubApiError) {

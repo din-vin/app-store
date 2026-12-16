@@ -25,6 +25,10 @@ inputs:
     description: '`aud` of the OIDC subject token. Defaults to the token endpoint origin.'
     required: false
     default: ''
+  permissions:
+    description: '`all` asks for every permission the installation has. Omit to use the workflow rule.'
+    required: false
+    default: ''
 
 outputs:
   scope:
@@ -41,6 +45,7 @@ runs:
         INPUT_INSTALLATION_ID: ${{ inputs.installation-id }}
         INPUT_TOKEN_ENDPOINT: ${{ inputs.token-endpoint }}
         INPUT_AUDIENCE: ${{ inputs.audience }}
+        INPUT_PERMISSIONS: ${{ inputs.permissions }}
       run: |
         set -euo pipefail
         [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]] || { echo "::error::No OIDC token available. Add 'permissions: id-token: write' to the job."; exit 1; }
@@ -67,6 +72,7 @@ runs:
           --data-urlencode "app_id=$INPUT_APP_ID"
         )
         [[ -z "$INPUT_INSTALLATION_ID" ]] || args+=(--data-urlencode "installation_id=$INPUT_INSTALLATION_ID")
+        [[ "$INPUT_PERMISSIONS" != "all" && "$INPUT_PERMISSIONS" != "*" ]] || args+=(--data-urlencode 'permissions=all')
 
         status=$(curl -sS -o "$workdir/response.json" -w '%{http_code}' -X POST "$INPUT_TOKEN_ENDPOINT" \
           -H 'accept: application/json' "${args[@]}")

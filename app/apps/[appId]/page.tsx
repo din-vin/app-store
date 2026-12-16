@@ -32,6 +32,7 @@ export default async function AppConfigPage({
     ref: query.ref ?? '',
     repositories: editing ? editing.repositories.join(', ') : (query.repo ?? ''),
     permissions: editing?.permissions ?? {},
+    allPermissions: editing?.allPermissions ?? false,
     installationMode,
     installationPatterns: Array.isArray(editing?.installations) ? editing.installations.join(', ') : '',
   } as const
@@ -105,7 +106,11 @@ export default async function AppConfigPage({
                         : 'calling account'}
                   </span>
                 </p>
-                <PermissionBadges permissions={rule.permissions} />
+                {rule.allPermissions ? (
+                  <p className="text-xs text-muted-foreground">Permissions: every permission the installation has</p>
+                ) : (
+                  <PermissionBadges permissions={rule.permissions} />
+                )}
               </li>
             ))}
           </ul>
@@ -117,7 +122,7 @@ export default async function AppConfigPage({
           {editing ? 'Edit workflow' : 'Add workflow'}
         </h2>
         <RuleForm
-          key={`${defaults.ref}|${defaults.repositories}|${defaults.installationMode}|${defaults.installationPatterns}`}
+          key={`${defaults.ref}|${defaults.repositories}|${defaults.installationMode}|${defaults.installationPatterns}|${defaults.allPermissions}`}
           action={saveRule.bind(null, appId)}
           appPermissions={app.permissions}
           defaults={defaults}

@@ -60,7 +60,7 @@ const options = [
     'Required. Map of job_workflow_ref -> rule. Exact keys match first, then patterns (* stays within a path segment, ** matches anything). Unmatched workflows are denied.',
   ],
   ['workflows[ref].repositories', 'Required. ["*"] for every repository in the installation, or repository names (without owner).'],
-  ['workflows[ref].permissions', 'Required. Exact permissions requested for the installation token.'],
+  ['workflows[ref].permissions', 'Required, unless the token action sends permissions: all. An object of name to read, write, or admin. "*" or permissions: all asks for every permission the installation has, with no subset.'],
   ['workflows[ref].installations', 'Optional. "own" (default) is the calling account, "*" is every installation, or a list of account-login globs such as ["acme", "gh-*"].'],
   ['audience', 'Optional per-app aud; overrides OIDC_AUDIENCE.'],
   ['installationId', 'Optional fixed installation ID. Requests for any other installation_id are rejected.'],
