@@ -11,10 +11,16 @@ type AppRow = typeof githubApps.$inferSelect
  * Page loads and token requests all refresh an app from GitHub. Reusing a recent result (and sharing an
  * in-flight one) keeps one signed-in user or caller from fanning out into repeated GitHub /app calls
  * that burn each app's rate limit. A failure is remembered only briefly so recovery is quick.
+ *
+ * A reused result is bound to the owner in the database row it was computed from. When another instance
+ * has since recorded a transfer, the stored owner differs and the app is refreshed from GitHub instead,
+ * so a stale owner is never reused after transfer cleanup.
  */
 const SYNC_TTL_MS = 30_000
 const FAILED_SYNC_TTL_MS = 5_000
-const recentSyncs = new Map<string, { row: Promise<AppRow>; expiresAt: number }>()
+const recentSyncs = new Map<string, { row: Promise<AppRow>; owner: string; expiresAt: number }>()
+
+const ownerKey = (app: Pick<AppRow, 'ownerLogin' | 'ownerType'>) => `${app.ownerType}:${app.ownerLogin}`
 
 /**
  * GitHub Apps can be transferred between accounts, so GitHub is the source of truth
@@ -22,14 +28,19 @@ const recentSyncs = new Map<string, { row: Promise<AppRow>; expiresAt: number }>
  */
 export function syncAppOwner(app: AppRow): Promise<AppRow> {
   const hit = recentSyncs.get(app.appId)
-  if (hit && hit.expiresAt > Date.now()) return hit.row
+  if (hit && hit.expiresAt > Date.now() && hit.owner === ownerKey(app)) return hit.row
 
   const row = syncAppOwnerNow(app)
-  const entry = { row, expiresAt: Date.now() + SYNC_TTL_MS }
+  const entry = { row, owner: ownerKey(app), expiresAt: Date.now() + SYNC_TTL_MS }
   recentSyncs.set(app.appId, entry)
-  row.catch(() => {
-    entry.expiresAt = Date.now() + FAILED_SYNC_TTL_MS
-  })
+  row.then(
+    (synced) => {
+      entry.owner = ownerKey(synced)
+    },
+    () => {
+      entry.expiresAt = Date.now() + FAILED_SYNC_TTL_MS
+    },
+  )
   return row
 }
 
