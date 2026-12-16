@@ -23,6 +23,13 @@ export type Permissions = Record<string, 'read' | 'write' | 'admin'>
 /** `own` is the calling account. `*` is every installation. A list is account-login globs. */
 export type InstallationFilter = 'own' | '*' | string[]
 
+/**
+ * Which repositories may run a workflow that matches a rule. `owner` is the account that owns the
+ * workflow file. `*` is any repository. A list is `owner/repo` globs. This keeps a reusable workflow
+ * that another account can call from handing tokens to that account's code.
+ */
+export type CallerFilter = 'owner' | '*' | string[]
+
 export type WorkflowRule = {
   /** Pattern for the OIDC `job_workflow_ref` claim (the key in the config map). */
   jobWorkflowRef: string
@@ -32,6 +39,8 @@ export type WorkflowRule = {
   permissions: Permissions | '*'
   /** Which installations this workflow may list and receive tokens for. Omitted means `own`. */
   installations: InstallationFilter
+  /** Repositories allowed to run the workflow. Omitted means `owner`. */
+  callers: CallerFilter
 }
 
 export type AppConfig = {
@@ -73,6 +82,9 @@ const REPO_NAME = /^[A-Za-z0-9_.-]+$/
 const ACCOUNT_GLOB = /^[A-Za-z0-9*-]+$/
 const MAX_ACCOUNT_GLOBS = 20
 const MAX_ACCOUNT_GLOB_LENGTH = 64
+const CALLER_GLOB = /^[A-Za-z0-9_.*-]+\/[A-Za-z0-9_.*-]+$/
+const MAX_CALLER_GLOBS = 20
+const MAX_CALLER_GLOB_LENGTH = 140
 
 export function asPermissions(value: unknown, field: string): Permissions | '*' {
   if (value === '*' || value === 'all') return '*'
@@ -125,6 +137,25 @@ export function asInstallations(value: unknown, field: string): InstallationFilt
   return value
 }
 
+/** `"owner"`, `"*"`, or `owner/repo` globs. `*` matches within one segment. Omitted means `owner`. */
+export function asCallers(value: unknown, field: string): CallerFilter {
+  if (value === undefined || value === null || value === 'owner') return 'owner'
+  if (value === '*') return '*'
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new ConfigError(`${field} must be "owner", "*", or a non-empty list of owner/repo globs`)
+  }
+  if (value.length === 1 && value[0] === '*') return '*'
+  if (value.length > MAX_CALLER_GLOBS) {
+    throw new ConfigError(`${field} allows at most ${MAX_CALLER_GLOBS} repository globs`)
+  }
+  for (const pattern of value) {
+    if (typeof pattern !== 'string' || pattern.length > MAX_CALLER_GLOB_LENGTH || !CALLER_GLOB.test(pattern)) {
+      throw new ConfigError(`${field} contains an invalid repository glob (use owner/repo, with * as a wildcard)`)
+    }
+  }
+  return value
+}
+
 function asWorkflowRules(value: unknown, field: string): WorkflowRule[] {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) {
     throw new ConfigError(`${field} must be a non-empty object keyed by job_workflow_ref`)
@@ -141,6 +172,7 @@ function asWorkflowRules(value: unknown, field: string): WorkflowRule[] {
       repositories: asRepositories(r.repositories, `${at}.repositories`),
       permissions: asPermissions(r.permissions, `${at}.permissions`),
       installations: asInstallations(r.installations, `${at}.installations`),
+      callers: asCallers(r.callers, `${at}.callers`),
     }
   })
 }
@@ -214,6 +246,7 @@ function toWorkflowRule(row: typeof workflowRules.$inferSelect): WorkflowRule {
     repositories: row.repositories.includes('*') ? '*' : row.repositories,
     permissions: row.allPermissions ? '*' : row.permissions,
     installations: asInstallations(row.installations ?? 'own', 'installations'),
+    callers: asCallers(row.callers ?? 'owner', 'callers'),
   }
 }
 

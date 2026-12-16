@@ -8,9 +8,11 @@ import { requireManagedApp } from '@/lib/github-identity'
 import {
   ConfigError,
   WORKFLOW_REF_SHAPE,
+  asCallers,
   asInstallations,
   asPermissions,
   asRepositories,
+  type CallerFilter,
   type InstallationFilter,
   type Permissions,
 } from '@/lib/github-app'
@@ -52,11 +54,23 @@ export async function saveRule(appId: string, _prev: RuleState, formData: FormDa
             .filter(Boolean)
         : 'own'
 
+  const callerScope = String(formData.get('callers') ?? 'owner')
+  const callerValue =
+    callerScope === 'all'
+      ? '*'
+      : callerScope === 'patterns'
+        ? String(formData.get('callerPatterns') ?? '')
+            .split(/[\s,]+/)
+            .filter(Boolean)
+        : 'owner'
+
   let installations: InstallationFilter
+  let callers: CallerFilter
   try {
     asRepositories(repositories, 'Repositories')
     asPermissions(permissions, 'Permissions')
     installations = asInstallations(installationValue, 'Installations')
+    callers = asCallers(callerValue, 'Callers')
   } catch (error) {
     if (error instanceof ConfigError) return { error: error.message }
     throw error
@@ -73,11 +87,12 @@ export async function saveRule(appId: string, _prev: RuleState, formData: FormDa
       permissions,
       allPermissions,
       installations,
+      callers,
       createdBy: identity.userId,
     })
     .onConflictDoUpdate({
       target: [workflowRules.appId, workflowRules.jobWorkflowRef],
-      set: { repositories, permissions, allPermissions, installations, updatedAt: new Date() },
+      set: { repositories, permissions, allPermissions, installations, callers, updatedAt: new Date() },
     })
 
   revalidatePath(`/apps/${appId}`)

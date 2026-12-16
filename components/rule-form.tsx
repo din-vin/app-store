@@ -40,6 +40,8 @@ type Props = {
     allPermissions: boolean
     installationMode: 'own' | 'all' | 'patterns'
     installationPatterns: string
+    callerMode: 'owner' | 'all' | 'patterns'
+    callerPatterns: string
   }
 }
 
@@ -47,6 +49,7 @@ export function RuleForm({ action, appPermissions, defaults }: Props) {
   const [state, formAction, pending] = useActionState(action, {})
   const [scope, setScope] = useState(defaults.repositories === '*' ? 'all' : 'selected')
   const [installations, setInstallations] = useState(defaults.installationMode)
+  const [callers, setCallers] = useState(defaults.callerMode)
   const [permissions, setPermissions] = useState<Permissions>(defaults.permissions)
   const [allPermissions, setAllPermissions] = useState(defaults.allPermissions)
   const permissionNames = Object.keys(appPermissions).sort()
@@ -127,6 +130,45 @@ export function RuleForm({ action, appPermissions, defaults }: Props) {
             className="font-mono text-xs"
           />
         )}
+      </fieldset>
+
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-2 text-sm font-medium">Repositories that can run it</legend>
+        <div className="flex flex-col gap-2 text-sm">
+          {(
+            [
+              ['owner', 'Repositories of the account that owns the workflow'],
+              ['patterns', 'Repository globs'],
+              ['all', 'Any repository'],
+            ] as const
+          ).map(([value, label]) => (
+            <label key={value} className="flex items-center gap-2">
+              <input
+                type="radio"
+                name="callers"
+                value={value}
+                checked={callers === value}
+                onChange={() => setCallers(value)}
+                className="accent-primary"
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+        {callers === 'patterns' && (
+          <Input
+            name="callerPatterns"
+            aria-label="Repository globs"
+            defaultValue={defaults.callerPatterns}
+            placeholder="acme/*, partner/deploy-bot"
+            className="font-mono text-xs"
+          />
+        )}
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          A reusable workflow runs in the repository that calls it, so this decides who can use the rule. Leave it on the
+          owner unless other accounts must call the workflow. <code className="font-mono">*</code> stays within owner or
+          repository name.
+        </p>
       </fieldset>
 
       <fieldset className="flex flex-col gap-2">

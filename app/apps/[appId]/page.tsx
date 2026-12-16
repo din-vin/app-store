@@ -28,6 +28,7 @@ export default async function AppConfigPage({
 
   const editing = query.ref ? rules.find((r) => r.jobWorkflowRef === query.ref) : undefined
   const installationMode = editing?.installations === '*' ? 'all' : Array.isArray(editing?.installations) ? 'patterns' : 'own'
+  const callerMode = editing?.callers === '*' ? 'all' : Array.isArray(editing?.callers) ? 'patterns' : 'owner'
   const defaults = {
     ref: query.ref ?? '',
     repositories: editing ? editing.repositories.join(', ') : (query.repo ?? ''),
@@ -35,6 +36,8 @@ export default async function AppConfigPage({
     allPermissions: editing?.allPermissions ?? false,
     installationMode,
     installationPatterns: Array.isArray(editing?.installations) ? editing.installations.join(', ') : '',
+    callerMode,
+    callerPatterns: Array.isArray(editing?.callers) ? editing.callers.join(', ') : '',
   } as const
 
   return (
@@ -105,6 +108,15 @@ export default async function AppConfigPage({
                         ? rule.installations.join(', ')
                         : 'calling account'}
                   </span>
+                  {' · '}
+                  Callers:{' '}
+                  <span className="font-mono">
+                    {rule.callers === '*'
+                      ? 'any repository'
+                      : Array.isArray(rule.callers)
+                        ? rule.callers.join(', ')
+                        : 'workflow owner'}
+                  </span>
                 </p>
                 {rule.allPermissions ? (
                   <p className="text-xs text-muted-foreground">Permissions: every permission the installation has</p>
@@ -122,7 +134,7 @@ export default async function AppConfigPage({
           {editing ? 'Edit workflow' : 'Add workflow'}
         </h2>
         <RuleForm
-          key={`${defaults.ref}|${defaults.repositories}|${defaults.installationMode}|${defaults.installationPatterns}|${defaults.allPermissions}`}
+          key={`${defaults.ref}|${defaults.repositories}|${defaults.installationMode}|${defaults.installationPatterns}|${defaults.callerMode}|${defaults.callerPatterns}|${defaults.allPermissions}`}
           action={saveRule.bind(null, appId)}
           appPermissions={app.permissions}
           defaults={defaults}
