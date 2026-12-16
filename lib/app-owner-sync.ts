@@ -8,10 +8,32 @@ import { LEVEL_RANK } from '@/lib/presets'
 type AppRow = typeof githubApps.$inferSelect
 
 /**
+ * Page loads and token requests all refresh an app from GitHub. Reusing a recent result (and sharing an
+ * in-flight one) keeps one signed-in user or caller from fanning out into repeated GitHub /app calls
+ * that burn each app's rate limit. A failure is remembered only briefly so recovery is quick.
+ */
+const SYNC_TTL_MS = 30_000
+const FAILED_SYNC_TTL_MS = 5_000
+const recentSyncs = new Map<string, { row: Promise<AppRow>; expiresAt: number }>()
+
+/**
  * GitHub Apps can be transferred between accounts, so GitHub is the source of truth
  * for the owner. Updates the stored owner when it changed; returns the current row.
  */
-export async function syncAppOwner(app: AppRow): Promise<AppRow> {
+export function syncAppOwner(app: AppRow): Promise<AppRow> {
+  const hit = recentSyncs.get(app.appId)
+  if (hit && hit.expiresAt > Date.now()) return hit.row
+
+  const row = syncAppOwnerNow(app)
+  const entry = { row, expiresAt: Date.now() + SYNC_TTL_MS }
+  recentSyncs.set(app.appId, entry)
+  row.catch(() => {
+    entry.expiresAt = Date.now() + FAILED_SYNC_TTL_MS
+  })
+  return row
+}
+
+async function syncAppOwnerNow(app: AppRow): Promise<AppRow> {
   await ensureInstallationsColumn()
 
   try {
