@@ -26,7 +26,7 @@ inputs:
     required: false
     default: ''
   permissions:
-    description: '`all` asks for every permission the installation has. Omit to use the workflow rule.'
+    description: '`all` is accepted only when the matching workflow rule already grants every permission the installation has, and is refused otherwise. Omit to use the workflow rule.'
     required: false
     default: ''
 

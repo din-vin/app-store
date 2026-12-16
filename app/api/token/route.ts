@@ -95,7 +95,10 @@ export const POST = withErrorHandling(async (req: Request) => {
   if (!caller.ok) return caller.response
 
   const askAll = params.permissions === 'all' || params.permissions === '*'
-  const grant = askAll || caller.grant.permissions === '*' ? { ...caller.grant, permissions: '*' as const } : caller.grant
+  if (askAll && caller.grant.permissions !== '*') {
+    return oauthError(403, 'access_denied', 'permissions=all is not allowed: the matching workflow rule limits permissions')
+  }
+  const grant = caller.grant
 
   let issued: { token: string; expiresAt: number; permissions: Permissions }
   try {
