@@ -5,11 +5,13 @@ const configExample = `GITHUB_APPS='{
     "installationOwner": "acme",
     "workflows": {
       "acme/platform/.github/workflows/release.yml@refs/heads/main": {
+        "repositoryIds": ["123456789"],
         "repositories": ["*"],
         "permissions": { "contents": "read", "checks": "write" },
         "installations": ["acme", "gh-*"]
       },
       "acme/platform/.github/workflows/lint.yml@refs/tags/v*": {
+        "repositoryIds": ["123456789"],
         "repositories": ["platform", "infra"],
         "permissions": { "contents": "read" }
       }
@@ -18,6 +20,7 @@ const configExample = `GITHUB_APPS='{
   "789012": {
     "workflows": {
       "acme/infra/.github/workflows/deploy.yml@refs/heads/main": {
+        "repositoryIds": ["987654321"],
         "repositories": ["infra"],
         "permissions": { "contents": "write", "pull_requests": "write" }
       }
@@ -59,6 +62,7 @@ const options = [
     'workflows',
     'Required. Map of job_workflow_ref -> rule. Exact keys match first, then patterns (* stays within a path segment, ** matches anything). Unmatched workflows are denied.',
   ],
+  ['workflows[ref].repositoryIds', 'Required. Numeric GitHub repository IDs allowed to run the workflow, matched against the signed repository_id OIDC claim.'],
   ['workflows[ref].repositories', 'Required. ["*"] for every repository in the installation, or repository names (without owner).'],
   ['workflows[ref].permissions', 'Required, unless the token action sends permissions: all. An object of name to read, write, or admin. "*" or permissions: all asks for every permission the installation has, with no subset.'],
   ['workflows[ref].installations', 'Optional. "own" (default) is the calling account, "*" is every installation, or a list of account-login globs such as ["acme", "gh-*"].'],

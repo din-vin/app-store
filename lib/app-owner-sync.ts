@@ -34,15 +34,21 @@ export async function syncAppOwner(app: AppRow): Promise<AppRow> {
     const owner = body.owner
     if (!owner?.login || !owner.type) throw new Error('GitHub /app response is missing its owner')
     const permissions = body.permissions ?? app.permissions
-    await grantNewAppPermissions(app, body.permissions)
     const synced = { ...app, permissions }
-    if (owner.login === app.ownerLogin && owner.type === app.ownerType) return synced
+    if (owner.login === app.ownerLogin && owner.type === app.ownerType) {
+      await grantNewAppPermissions(app, body.permissions)
+      return synced
+    }
 
-    const [updated] = await db
-      .update(githubApps)
-      .set({ ownerLogin: owner.login, ownerType: owner.type })
-      .where(eq(githubApps.appId, app.appId))
-      .returning()
+    const updated = await db.transaction(async (tx) => {
+      await tx.delete(workflowRules).where(eq(workflowRules.appId, app.appId))
+      const [row] = await tx
+        .update(githubApps)
+        .set({ ownerLogin: owner.login, ownerType: owner.type, permissions })
+        .where(eq(githubApps.appId, app.appId))
+        .returning()
+      return row
+    })
     return updated ? { ...updated, permissions } : synced
   } catch (error) {
     console.error('[apps] unable to sync owner for app', app.appId, error)

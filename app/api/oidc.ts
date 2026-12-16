@@ -169,6 +169,9 @@ export function authorizeWorkflow(app: AppConfig, claims: GithubOidcClaims): Aut
   if (typeof claims.repository !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(claims.repository)) {
     return { ok: false, reason: 'Token is missing a valid repository claim' }
   }
+  if (typeof claims.repository_id !== 'string' || !NUMERIC_ID.test(claims.repository_id)) {
+    return { ok: false, reason: 'Token is missing a valid repository_id claim' }
+  }
   const ref = claims.job_workflow_ref
   if (typeof ref !== 'string') return { ok: false, reason: 'Token is missing the job_workflow_ref claim' }
 
@@ -176,6 +179,9 @@ export function authorizeWorkflow(app: AppConfig, claims: GithubOidcClaims): Aut
     app.workflows.find((r) => r.jobWorkflowRef === ref) ??
     app.workflows.find((r) => matchesWorkflowRef(ref, r.jobWorkflowRef))
   if (!rule) return { ok: false, reason: 'Workflow is not allowed to use this GitHub App' }
+  if (!rule.repositoryIds.includes(claims.repository_id)) {
+    return { ok: false, reason: 'Repository ID is not allowed to run this workflow' }
+  }
   if (!callerAllowed(rule.callers, claims.repository, ref)) {
     return { ok: false, reason: 'Repository is not allowed to run this workflow' }
   }
