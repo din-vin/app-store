@@ -7,17 +7,12 @@ import { LEVEL_RANK } from '@/lib/presets'
 
 type AppRow = typeof githubApps.$inferSelect
 
-const SYNC_INTERVAL_MS = 5 * 60 * 1000
-const lastChecked = new Map<string, number>()
-
 /**
  * GitHub Apps can be transferred between accounts, so GitHub is the source of truth
  * for the owner. Updates the stored owner when it changed; returns the current row.
  */
 export async function syncAppOwner(app: AppRow): Promise<AppRow> {
   await ensureInstallationsColumn()
-  const checkedAt = lastChecked.get(app.appId)
-  if (checkedAt && Date.now() - checkedAt < SYNC_INTERVAL_MS) return app
 
   try {
     const privateKey = decryptSecret(app.privateKeyEnc, secretContext(app.appId, 'private_key'))
@@ -36,12 +31,12 @@ export async function syncAppOwner(app: AppRow): Promise<AppRow> {
       owner?: { login: string; type: string }
       permissions?: Permissions
     }
-    lastChecked.set(app.appId, Date.now())
+    const owner = body.owner
+    if (!owner?.login || !owner.type) throw new Error('GitHub /app response is missing its owner')
     const permissions = body.permissions ?? app.permissions
     await grantNewAppPermissions(app, body.permissions)
     const synced = { ...app, permissions }
-    const owner = body.owner
-    if (!owner || (owner.login === app.ownerLogin && owner.type === app.ownerType)) return synced
+    if (owner.login === app.ownerLogin && owner.type === app.ownerType) return synced
 
     const [updated] = await db
       .update(githubApps)
@@ -51,7 +46,7 @@ export async function syncAppOwner(app: AppRow): Promise<AppRow> {
     return updated ? { ...updated, permissions } : synced
   } catch (error) {
     console.error('[apps] unable to sync owner for app', app.appId, error)
-    return app
+    throw error
   }
 }
 
@@ -61,7 +56,7 @@ function samePermissions(left: Permissions, right: Permissions): boolean {
   return true
 }
 
-/** A rule that already granted every permission the app had should gain permissions added on GitHub later. */
+/** An unrestricted rule that covered the app's previous permissions may inherit newly added permissions. */
 function coversApp(rule: Permissions, appPermissions: Permissions): boolean {
   return Object.entries(appPermissions).every(([name, level]) => {
     const granted = rule[name]
@@ -75,7 +70,7 @@ async function grantNewAppPermissions(app: AppRow, live: Permissions | undefined
   await db.update(githubApps).set({ permissions: live }).where(eq(githubApps.appId, app.appId))
   const rules = await db.select().from(workflowRules).where(eq(workflowRules.appId, app.appId))
   for (const rule of rules) {
-    if (!coversApp(rule.permissions, previous)) continue
+    if (!rule.allPermissions || !coversApp(rule.permissions, previous)) continue
     const next: Permissions = { ...rule.permissions }
     let changed = false
     for (const [name, level] of Object.entries(live)) {
