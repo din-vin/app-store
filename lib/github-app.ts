@@ -585,9 +585,10 @@ export async function getInstallationAccessToken(
   )
   const installation = installationCache.get(`${app.appId}:${installationId}`)?.installation
   const unrestricted = grant.permissions === '*'
-  const permissions = unrestricted
-    ? (installation?.permissions ?? {})
-    : withInstallationInsights(grant.permissions, installation?.permissions)
+  const permissions =
+    grant.permissions === '*'
+      ? (installation?.permissions ?? {})
+      : withInstallationInsights(grant.permissions, installation?.permissions)
   const cacheKey = `${cacheKeyBase}:${permissionsKey(unrestricted ? '*' : permissions)}`
 
   const hit = tokenCache.get(cacheKey)
