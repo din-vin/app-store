@@ -12,6 +12,7 @@ import {
   type TokenGrant,
 } from '@/lib/github-app'
 import { matchesWorkflowRef } from '@/lib/workflow-ref'
+import { syncStoredApp } from '@/lib/app-owner-sync'
 
 export type GithubOidcClaims = {
   iss: string
@@ -196,6 +197,7 @@ export async function authorizeCaller(
     }
   }
 
+  await syncStoredApp(appId)
   const resolved = await withSpan('gh_proxy.resolve_app', { 'gh_proxy.app_id': appId }, () => resolveApp(appId, env))
   if (!resolved) return { ok: false, response: oauthError(400, 'invalid_target', 'Unknown GitHub App') }
 

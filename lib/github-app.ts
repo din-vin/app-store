@@ -504,7 +504,7 @@ async function verifyInstallationId(
   return installation.installation.id
 }
 
-const tokenCache = new Map<string, { token: string; expiresAt: number }>()
+const tokenCache = new Map<string, { token: string; expiresAt: number; permissions: Permissions }>()
 
 function permissionsKey(permissions: Permissions): string {
   return Object.keys(permissions)
@@ -529,7 +529,7 @@ export async function getInstallationAccessToken(
   callerRepository: string,
   grant: TokenGrant,
   requestedInstallationId?: number,
-): Promise<{ token: string; expiresAt: number }> {
+): Promise<{ token: string; expiresAt: number; permissions: Permissions }> {
   const repositories = grant.repositories === '*' ? undefined : [...grant.repositories].sort()
   const cacheKeyBase = [
     app.appId,
@@ -548,11 +548,14 @@ export async function getInstallationAccessToken(
     callerRepository,
     grant.installations,
   )
+  const installation = installationCache.get(`${app.appId}:${installationId}`)?.installation
+  const permissions = withInstallationInsights(grant.permissions, installation?.permissions)
+  const cacheKey = `${cacheKeyBase}:${permissionsKey(permissions)}`
 
-  const hit = tokenCache.get(cacheKeyBase)
+  const hit = tokenCache.get(cacheKey)
   if (hit && hit.expiresAt - 60_000 > Date.now()) return hit
 
-  const body: Record<string, unknown> = { permissions: grant.permissions }
+  const body: Record<string, unknown> = { permissions }
   if (repositories) body.repositories = repositories
 
   const { token, expires_at } = await githubJson<{ token: string; expires_at: string }>(
@@ -560,7 +563,26 @@ export async function getInstallationAccessToken(
     appJwt,
     { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } },
   )
-  const entry = { token, expiresAt: new Date(expires_at).getTime() }
-  tokenCache.set(cacheKeyBase, entry)
+  const entry = { token, expiresAt: new Date(expires_at).getTime(), permissions }
+  tokenCache.set(cacheKey, entry)
   return entry
+}
+
+const PERMISSION_RANK = { read: 1, write: 2, admin: 3 } as const
+
+/**
+ * A saved full-read rule predates Organization API insights. GitHub only puts a
+ * permission on the installation token when the token request names it, so a
+ * rule that already reads the rest of the organization also requests
+ * `organization_api_insights` when this installation has accepted it.
+ */
+export function withInstallationInsights(granted: Permissions, installation: Permissions | undefined): Permissions {
+  const level = installation?.organization_api_insights
+  if (!level || granted.organization_api_insights) return granted
+  const organizationReads = Object.entries(granted).filter(([name]) => name.startsWith('organization_')).length
+  // A full-read rule has the whole organization surface, or dozens of permissions.
+  // A narrow rule stays narrow.
+  if (organizationReads < 8 && Object.keys(granted).length < 15) return granted
+  const access = PERMISSION_RANK[level] < PERMISSION_RANK.read ? level : 'read'
+  return { ...granted, organization_api_insights: access }
 }

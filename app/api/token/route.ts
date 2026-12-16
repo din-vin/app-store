@@ -92,7 +92,7 @@ export const POST = withErrorHandling(async (req: Request) => {
   const caller = await authorizeCaller(req, env, appId, params.subject_token, 400)
   if (!caller.ok) return caller.response
 
-  let issued: { token: string; expiresAt: number }
+  let issued: { token: string; expiresAt: number; permissions: Permissions }
   try {
     issued = await withSpan('gh_proxy.installation_token', { 'gh_proxy.app_id': appId }, () =>
       getInstallationAccessToken(caller.config, caller.privateKey, caller.claims.repository, caller.grant, installationId),
@@ -113,7 +113,7 @@ export const POST = withErrorHandling(async (req: Request) => {
       issued_token_type: TOKEN_TYPE_ACCESS_TOKEN,
       token_type: 'Bearer',
       expires_in: Math.max(0, Math.floor((issued.expiresAt - Date.now()) / 1000)),
-      scope: toScope(caller.grant.permissions),
+      scope: toScope(issued.permissions),
     },
     { headers: NO_STORE },
   )
