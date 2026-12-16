@@ -201,10 +201,14 @@ export const getGithubIdentity = cache(async (): Promise<GithubIdentity> => {
   }
   if (!accessToken) redirect('/sign-in?error=github')
 
-  const [me, orgs] = await Promise.all([
-    githubGet<{ login: string; avatar_url: string }>('/user', accessToken),
-    loadAdminOrgs(accessToken),
-  ])
+  let me: { login: string; avatar_url: string }
+  try {
+    me = await githubGet<{ login: string; avatar_url: string }>('/user', accessToken)
+  } catch (error) {
+    if (error instanceof Error && /\b401\b/.test(error.message)) redirect('/sign-in?error=github')
+    throw error
+  }
+  const orgs = await loadAdminOrgs(accessToken)
   const known = new Set(orgs.adminOrgs.map((org) => org.toLowerCase()))
   const confirmed = await confirmStoredOrgAdmins(accessToken, known)
   console.info('[setup] organization admin lookup', {
