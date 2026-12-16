@@ -1,5 +1,5 @@
 # GitHub App Manager
-
+ 
 Lets GitHub Actions workflows act as one of your GitHub Apps, without storing an app private key or a personal access token in the repository.
 
 A workflow presents its short-lived GitHub OIDC token. The service verifies it (issuer, audience, and the calling workflow against the app's rules) and issues a GitHub App installation token limited to the permissions and repositories that rule grants.
