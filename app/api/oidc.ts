@@ -1,6 +1,6 @@
 import { trace } from '@opentelemetry/api'
 import { verifyWithJwks } from 'hono/utils/jwt/jwt'
-import { baseUrlFromHeaders } from '@/lib/base-url'
+import { configuredBaseUrl } from '@/lib/base-url'
 import { currentTraceId, log, setSpanAttributes, withSpan } from '@/lib/telemetry'
 import {
   ConfigError,
@@ -87,9 +87,12 @@ export function bearerToken(req: Request): string | undefined {
 
 export const normalizeAudience = (value: string) => value.replace(/\/+$/, '')
 
-/** This service's audience: OIDC_AUDIENCE, else the service URL. */
-export function serviceAudience(req: Request, env: ProxyEnv): string {
-  const audience = env.OIDC_AUDIENCE ?? baseUrlFromHeaders(req.headers)
+/**
+ * This service's audience: OIDC_AUDIENCE, else the configured service URL. Never derived from request
+ * headers, which a caller controls and could set to the audience of a token minted for another service.
+ */
+export function serviceAudience(_req: Request, env: ProxyEnv): string {
+  const audience = env.OIDC_AUDIENCE ?? configuredBaseUrl()
   if (!audience) throw new ConfigError('OIDC audience is not configured')
   return audience
 }
@@ -219,14 +222,23 @@ export async function authorizeCaller(
     }
   }
 
-  await syncStoredApp(appId)
-  const resolved = await withSpan('gh_proxy.resolve_app', { 'gh_proxy.app_id': appId }, () => resolveApp(appId, env))
-  if (!resolved) return { ok: false, response: oauthError(400, 'invalid_target', 'Unknown GitHub App') }
-
-  const decision = authorizeWorkflow(resolved.config, claims)
-  if (!decision.ok) {
-    log('warn', 'token service denied', { appId, reason: decision.reason, job_workflow_ref: claims.job_workflow_ref })
-    return { ok: false, response: oauthError(403, 'access_denied', decision.reason) }
+  const resolve = () => withSpan('gh_proxy.resolve_app', { 'gh_proxy.app_id': appId }, () => resolveApp(appId, env))
+  const deny = (reason: string): AuthorizedCaller => {
+    log('warn', 'token service denied', { appId, reason, job_workflow_ref: claims.job_workflow_ref })
+    return { ok: false, response: oauthError(403, 'access_denied', reason) }
   }
+
+  // Any valid GitHub Actions token reaches this point, so unauthorized callers must not trigger GitHub calls for the app.
+  const stored = await resolve()
+  if (!stored) return { ok: false, response: oauthError(400, 'invalid_target', 'Unknown GitHub App') }
+  const first = authorizeWorkflow(stored.config, claims)
+  if (!first.ok) return deny(first.reason)
+
+  // Refresh ownership and permissions from GitHub, then decide again against the rules that remain.
+  await syncStoredApp(appId)
+  const resolved = await resolve()
+  if (!resolved) return { ok: false, response: oauthError(400, 'invalid_target', 'Unknown GitHub App') }
+  const decision = authorizeWorkflow(resolved.config, claims)
+  if (!decision.ok) return deny(decision.reason)
   return { ok: true, claims, config: resolved.config, privateKey: resolved.privateKey, grant: decision.grant }
 }

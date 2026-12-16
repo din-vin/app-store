@@ -16,7 +16,8 @@ export default async function InstalledPage({
 }: {
   searchParams: Promise<{ installation_id?: string }>
 }) {
-  const [identity, { installation_id }] = await Promise.all([getGithubIdentity(), searchParams])
+  const identity = await getGithubIdentity()
+  const { installation_id } = await searchParams
   if (!installation_id || !/^\d+$/.test(installation_id)) redirect('/apps')
 
   const apps = await listManagedApps(identity)
