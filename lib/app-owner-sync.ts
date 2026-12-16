@@ -56,7 +56,7 @@ function samePermissions(left: Permissions, right: Permissions): boolean {
   return true
 }
 
-/** A rule that already granted every permission the app had should gain permissions added on GitHub later. */
+/** An unrestricted rule that covered the app's previous permissions may inherit newly added permissions. */
 function coversApp(rule: Permissions, appPermissions: Permissions): boolean {
   return Object.entries(appPermissions).every(([name, level]) => {
     const granted = rule[name]
