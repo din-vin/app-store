@@ -31,6 +31,7 @@ export default async function AppConfigPage({
   const callerMode = editing?.callers === '*' ? 'all' : Array.isArray(editing?.callers) ? 'patterns' : 'owner'
   const defaults = {
     ref: query.ref ?? '',
+    repositoryIds: editing?.repositoryIds.join(', ') ?? '',
     repositories: editing ? editing.repositories.join(', ') : (query.repo ?? ''),
     permissions: editing?.permissions ?? {},
     allPermissions: editing?.allPermissions ?? false,
@@ -95,6 +96,9 @@ export default async function AppConfigPage({
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground">
+                  Repository IDs:{' '}
+                  <span className="font-mono">{rule.repositoryIds.join(', ') || 'none — edit to allow callers'}</span>
+                  {' · '}
                   Repositories:{' '}
                   <span className="font-mono">
                     {rule.repositories.includes('*') ? 'all installed' : rule.repositories.join(', ')}
@@ -134,7 +138,7 @@ export default async function AppConfigPage({
           {editing ? 'Edit workflow' : 'Add workflow'}
         </h2>
         <RuleForm
-          key={`${defaults.ref}|${defaults.repositories}|${defaults.installationMode}|${defaults.installationPatterns}|${defaults.callerMode}|${defaults.callerPatterns}|${defaults.allPermissions}`}
+          key={`${defaults.ref}|${defaults.repositoryIds}|${defaults.repositories}|${defaults.installationMode}|${defaults.installationPatterns}|${defaults.callerMode}|${defaults.callerPatterns}|${defaults.allPermissions}`}
           action={saveRule.bind(null, appId)}
           appPermissions={app.permissions}
           defaults={defaults}

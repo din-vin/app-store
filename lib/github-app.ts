@@ -33,6 +33,8 @@ export type CallerFilter = 'owner' | '*' | string[]
 export type WorkflowRule = {
   /** Pattern for the OIDC `job_workflow_ref` claim (the key in the config map). */
   jobWorkflowRef: string
+  /** Repository IDs allowed to run this workflow, matched against the signed OIDC claim. */
+  repositoryIds: string[]
   /** `"*"` = every repository in the installation, otherwise repository names. */
   repositories: '*' | string[]
   /** Exact permissions requested for the token, or `*` for every permission the installation has. */
@@ -116,6 +118,16 @@ export function asRepositories(value: unknown, field: string): '*' | string[] {
   return value as string[]
 }
 
+export function asRepositoryIds(value: unknown, field: string): string[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new ConfigError(`${field} must be a non-empty list of numeric GitHub repository IDs`)
+  }
+  if (value.some((id) => typeof id !== 'string' || !/^\d+$/.test(id))) {
+    throw new ConfigError(`${field} must contain only numeric GitHub repository IDs`)
+  }
+  return [...new Set(value as string[])]
+}
+
 /** `"own"`, `"*"`, or account-login globs. `*` matches any run of characters. Omitted means `own`. */
 export function asInstallations(value: unknown, field: string): InstallationFilter {
   if (value === undefined || value === null || value === 'own') return 'own'
@@ -169,6 +181,8 @@ function asWorkflowRules(value: unknown, field: string): WorkflowRule[] {
     const r = rule as Record<string, unknown>
     return {
       jobWorkflowRef: ref,
+      repositoryIds:
+        r.repositoryIds === undefined ? [] : asRepositoryIds(r.repositoryIds, `${at}.repositoryIds`),
       repositories: asRepositories(r.repositories, `${at}.repositories`),
       permissions: asPermissions(r.permissions, `${at}.permissions`),
       installations: asInstallations(r.installations, `${at}.installations`),
@@ -243,6 +257,7 @@ export type ResolvedApp = { config: AppConfig; privateKey: string }
 function toWorkflowRule(row: typeof workflowRules.$inferSelect): WorkflowRule {
   return {
     jobWorkflowRef: row.jobWorkflowRef,
+    repositoryIds: row.repositoryIds ?? [],
     repositories: row.repositories.includes('*') ? '*' : row.repositories,
     permissions: row.allPermissions ? '*' : row.permissions,
     installations: asInstallations(row.installations ?? 'own', 'installations'),

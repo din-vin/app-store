@@ -11,6 +11,7 @@ import {
   asCallers,
   asInstallations,
   asPermissions,
+  asRepositoryIds,
   asRepositories,
   type CallerFilter,
   type InstallationFilter,
@@ -34,6 +35,18 @@ export async function saveRule(appId: string, _prev: RuleState, formData: FormDa
       : String(formData.get('repositories') ?? '')
           .split(/[\s,]+/)
           .filter(Boolean)
+  let repositoryIds: string[]
+  try {
+    repositoryIds = asRepositoryIds(
+      String(formData.get('repositoryIds') ?? '')
+        .split(/[\s,]+/)
+        .filter(Boolean),
+      'Repository IDs',
+    )
+  } catch (error) {
+    if (error instanceof ConfigError) return { error: error.message }
+    throw error
+  }
 
   // Only permissions the app itself holds can be granted, never above the app's level.
   const permissions: Permissions = {}
@@ -83,6 +96,7 @@ export async function saveRule(appId: string, _prev: RuleState, formData: FormDa
     .values({
       appId,
       jobWorkflowRef: ref,
+      repositoryIds,
       repositories,
       permissions,
       allPermissions,
@@ -92,7 +106,7 @@ export async function saveRule(appId: string, _prev: RuleState, formData: FormDa
     })
     .onConflictDoUpdate({
       target: [workflowRules.appId, workflowRules.jobWorkflowRef],
-      set: { repositories, permissions, allPermissions, installations, callers, updatedAt: new Date() },
+      set: { repositoryIds, repositories, permissions, allPermissions, installations, callers, updatedAt: new Date() },
     })
 
   revalidatePath(`/apps/${appId}`)

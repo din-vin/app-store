@@ -35,6 +35,7 @@ type Props = {
   appPermissions: Permissions
   defaults: {
     ref: string
+    repositoryIds: string
     repositories: string
     permissions: Permissions
     allPermissions: boolean
@@ -101,6 +102,23 @@ export function RuleForm({ action, appPermissions, defaults }: Props) {
         <p className="text-xs leading-relaxed text-muted-foreground">
           Exact ref, or a pattern: <code className="font-mono">*</code> stays within one path segment,{' '}
           <code className="font-mono">**</code> matches anything.
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="repositoryIds">Allowed repository IDs</Label>
+        <Input
+          id="repositoryIds"
+          name="repositoryIds"
+          required
+          defaultValue={defaults.repositoryIds}
+          placeholder="123456789, 987654321"
+          className="font-mono text-xs"
+        />
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Numeric GitHub repository IDs allowed to run this workflow. IDs are checked against the signed
+          <code className="mx-1 font-mono">repository_id</code> claim, so recreating a repository under the same name
+          does not restore access.
         </p>
       </div>
 

@@ -38,6 +38,7 @@ export const workflowRules = pgTable(
     id: serial('id').primaryKey(),
     appId: text('app_id').notNull(),
     jobWorkflowRef: text('job_workflow_ref').notNull(),
+    repositoryIds: jsonb('repository_ids').$type<string[]>().notNull().default([]),
     repositories: jsonb('repositories').$type<string[]>().notNull(),
     permissions: jsonb('permissions').$type<Permissions>().notNull(),
     /** When true, the installation token is not limited to `permissions`. */
