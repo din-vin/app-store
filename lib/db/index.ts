@@ -13,6 +13,7 @@ export function ensureInstallationsColumn(): Promise<void> {
     .query(
       `ALTER TABLE workflow_rules
          ADD COLUMN IF NOT EXISTS installations jsonb,
+         ADD COLUMN IF NOT EXISTS callers jsonb,
          ADD COLUMN IF NOT EXISTS all_permissions boolean NOT NULL DEFAULT false`,
     )
     .then(() => undefined)

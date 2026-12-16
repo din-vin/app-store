@@ -44,6 +44,8 @@ export const workflowRules = pgTable(
     allPermissions: boolean('all_permissions').notNull().default(false),
     /** `"own"`, `"*"`, or account-login globs. Null means the calling account only. */
     installations: jsonb('installations').$type<'own' | '*' | string[]>(),
+    /** `"owner"`, `"*"`, or `owner/repo` globs for the repositories that may run the workflow. Null means `owner`. */
+    callers: jsonb('callers').$type<'owner' | '*' | string[]>(),
     createdBy: text('created_by').notNull(),
     createdAt: timestamp('created_at').notNull().defaultNow(),
     updatedAt: timestamp('updated_at').notNull().defaultNow(),

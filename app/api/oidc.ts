@@ -8,6 +8,7 @@ import {
   loadApps,
   resolveApp,
   type AppConfig,
+  type CallerFilter,
   type ProxyEnv,
   type TokenGrant,
 } from '@/lib/github-app'
@@ -151,6 +152,18 @@ export async function verifyGithubOidcToken(
 
 export type AuthorizeResult = { ok: true; grant: TokenGrant } | { ok: false; reason: string }
 
+/**
+ * `job_workflow_ref` names the workflow file, which a reusable workflow shares with every repository
+ * that calls it, so the calling `repository` must be allowed as well. By default only the account that
+ * owns the workflow file qualifies.
+ */
+function callerAllowed(callers: CallerFilter, repository: string, jobWorkflowRef: string): boolean {
+  if (callers === '*') return true
+  const repo = repository.toLowerCase()
+  if (callers === 'owner') return repo.split('/')[0] === jobWorkflowRef.split('/')[0].toLowerCase()
+  return callers.some((pattern) => matchesWorkflowRef(repo, pattern.toLowerCase()))
+}
+
 /** The caller's `job_workflow_ref` must match a rule; that rule supplies the exact repositories and permissions. */
 export function authorizeWorkflow(app: AppConfig, claims: GithubOidcClaims): AuthorizeResult {
   if (typeof claims.repository !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(claims.repository)) {
@@ -163,6 +176,9 @@ export function authorizeWorkflow(app: AppConfig, claims: GithubOidcClaims): Aut
     app.workflows.find((r) => r.jobWorkflowRef === ref) ??
     app.workflows.find((r) => matchesWorkflowRef(ref, r.jobWorkflowRef))
   if (!rule) return { ok: false, reason: 'Workflow is not allowed to use this GitHub App' }
+  if (!callerAllowed(rule.callers, claims.repository, ref)) {
+    return { ok: false, reason: 'Repository is not allowed to run this workflow' }
+  }
   return {
     ok: true,
     grant: {
