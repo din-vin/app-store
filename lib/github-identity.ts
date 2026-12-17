@@ -1,7 +1,8 @@
 import { cache } from 'react'
 import { notFound, redirect } from 'next/navigation'
 import { eq } from 'drizzle-orm'
-import { auth0, AUTH0_GITHUB_CONNECTION } from '@/lib/auth0'
+import { auth0 } from '@/lib/auth0'
+import { getGithubTokenForAuth0User } from '@/lib/auth0-management'
 import { db } from '@/lib/db'
 import { githubApps } from '@/lib/db/schema'
 import { syncAppOwner } from '@/lib/app-owner-sync'
@@ -194,8 +195,7 @@ export const getGithubIdentity = cache(async (): Promise<GithubIdentity> => {
 
   let accessToken: string | undefined
   try {
-    // Token Vault: the user's own refresh token is exchanged for their GitHub token, so the app holds no tenant-wide credential.
-    accessToken = (await auth0.getAccessTokenForConnection({ connection: AUTH0_GITHUB_CONNECTION })).token
+    accessToken = await getGithubTokenForAuth0User(userId)
   } catch (error) {
     console.error('[setup] unable to load GitHub access token', error)
   }

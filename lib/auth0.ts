@@ -9,8 +9,7 @@ export const auth0 = new Auth0Client({
   authorizationParameters: {
     // Skip Auth0's login picker and go straight to the GitHub social connection.
     connection: AUTH0_GITHUB_CONNECTION,
-    // offline_access gives the session the refresh token that Token Vault exchanges for the GitHub token.
-    scope: 'openid profile email offline_access',
+    scope: 'openid profile email',
     // Ask GitHub for private org membership so current org admins stay visible after sign-in.
     // `read:user` and `user:email` stay included in case this replaces the connection's scopes.
     connection_scope: 'read:user user:email read:org',
