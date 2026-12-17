@@ -1,7 +1,8 @@
 import { cache } from 'react'
 import { notFound, redirect } from 'next/navigation'
 import { eq } from 'drizzle-orm'
-import { auth0, GITHUB_TOKEN_CLAIM } from '@/lib/auth0'
+import { auth0 } from '@/lib/auth0'
+import { getGithubTokenForAuth0User } from '@/lib/auth0-management'
 import { db } from '@/lib/db'
 import { githubApps } from '@/lib/db/schema'
 import { syncAppOwner } from '@/lib/app-owner-sync'
@@ -22,25 +23,6 @@ export async function githubGet<T>(path: string, token: string): Promise<T> {
 }
 
 export const getSession = cache(async () => auth0.getSession())
-
-type Session = NonNullable<Awaited<ReturnType<typeof auth0.getSession>>>
-
-/**
- * The GitHub token a post-login Auth0 Action put in this session's ID token.
- * The SDK already verified the ID token and keeps it in the encrypted session cookie, never in `session.user`.
- */
-function githubTokenFromSession(session: Session): string | undefined {
-  const idToken = session.tokenSet?.idToken
-  const payload = idToken?.split('.')[1]
-  if (!payload) return undefined
-  try {
-    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Record<string, unknown>
-    const token = claims[GITHUB_TOKEN_CLAIM]
-    return typeof token === 'string' && token ? token : undefined
-  } catch {
-    return undefined
-  }
-}
 
 export type GithubIdentity = {
   userId: string
@@ -211,7 +193,12 @@ export const getGithubIdentity = cache(async (): Promise<GithubIdentity> => {
   if (!session?.user) redirect('/sign-in')
   const userId = session.user.sub
 
-  const accessToken = githubTokenFromSession(session)
+  let accessToken: string | undefined
+  try {
+    accessToken = await getGithubTokenForAuth0User(userId)
+  } catch (error) {
+    console.error('[setup] unable to load GitHub access token', error)
+  }
   if (!accessToken) redirect('/sign-in?error=github')
 
   let me: { login: string; avatar_url: string }
