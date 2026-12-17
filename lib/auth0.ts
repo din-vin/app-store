@@ -2,6 +2,9 @@ import { Auth0Client } from '@auth0/nextjs-auth0/server'
 
 export const AUTH0_GITHUB_CONNECTION = process.env.AUTH0_GITHUB_CONNECTION ?? 'github'
 
+/** ID token claim set by the post-login Action in `auth0/actions/github-token.js`. */
+export const GITHUB_TOKEN_CLAIM = 'https://github-app-store.vercel.app/claims/github_access_token'
+
 // Domain, client ID/secret, secret, and APP_BASE_URL are read from AUTH0_* / APP_BASE_URL env vars.
 // Without APP_BASE_URL the SDK infers the base URL from the request host (Vercel previews).
 export const auth0 = new Auth0Client({
