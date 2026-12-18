@@ -44,18 +44,19 @@ jobs:
           echo "scope=$SCOPE"
           [ "$SCOPE" = "metadata:read" ]
           gh api "repos/$REPO" --jq .full_name
-      - name: Assert contents denied
+      - name: Assert issues write denied
         env:
           GH_TOKEN: ${{ steps.tok.outputs.access-token }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # Public contents can succeed without contents:read; issues:write must fail for metadata-only.
           set +e
-          out=$(gh api "repos/$REPO/contents/README.md" 2>&1)
+          out=$(gh api "repos/$REPO/issues" -f title="actions-smoke should fail" -f body="deny probe" 2>&1)
           code=$?
           set -e
-          [ $code -ne 0 ] || { echo "unexpected contents access: $out"; exit 1; }
-          echo "correctly denied"
+          [ $code -ne 0 ] || { echo "unexpected issue create: $out"; exit 1; }
+          echo "correctly denied issues:write"
 
   preview_cli_action:
     name: preview — actions/cli
@@ -96,15 +97,16 @@ jobs:
           echo "scope=$SCOPE"
           [ "$SCOPE" = "metadata:read" ]
           gh api "repos/$REPO" --jq .full_name
-      - name: Assert contents denied
+      - name: Assert issues write denied
         env:
           GH_TOKEN: ${{ steps.tok.outputs.access-token }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # Public contents can succeed without contents:read; issues:write must fail for metadata-only.
           set +e
-          out=$(gh api "repos/$REPO/contents/README.md" 2>&1)
+          out=$(gh api "repos/$REPO/issues" -f title="actions-smoke should fail" -f body="deny probe" 2>&1)
           code=$?
           set -e
-          [ $code -ne 0 ] || { echo "unexpected contents access: $out"; exit 1; }
-          echo "correctly denied"
+          [ $code -ne 0 ] || { echo "unexpected issue create: $out"; exit 1; }
+          echo "correctly denied issues:write"
