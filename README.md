@@ -275,6 +275,17 @@ console.log(`Created ${issue.html_url}`)
 - **Calling GitHub:** the service only issues tokens. Requests go straight from the workflow to `https://api.github.com` with the issued token; nothing is forwarded through this service.
 - **Debugging:** every token endpoint response includes an `x-trace-id` header. Include it when reporting a failed exchange.
 
+
+## Release
+
+GitHub Actions → **release** (workflow dispatch) on `main`:
+
+1. **preview oidc-suite** — runs [`gh-app-tests/oidc-tests`](https://github.com/gh-app-tests/oidc-tests) against `github-app-store-preview.vercel.app`
+2. **tag + GitHub Release** — creates `vX.Y.Z` and moving major tag (`v1`, …) for pinning `uses: din-vin/github-token/actions/…@vX.Y.Z`
+3. **post-prod oidc smoke** — exchanges against production `https://github-app-manager.vercel.app` (app `6220512`, `metadata:read`) and asserts allow/deny
+
+Required secret: `OIDC_TESTS_TOKEN` — a PAT (or GitHub App token) that can `workflow:write` + `actions:read` on `gh-app-tests/oidc-tests`.
+
 ## Development
 
 ```bash
