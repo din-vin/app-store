@@ -1,0 +1,110 @@
+name: actions-smoke
+
+# Exercises the local composite actions against preview + production.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/actions-smoke.yml'
+      - 'actions/token/**'
+      - 'actions/cli/**'
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  PREVIEW_TOKEN_ENDPOINT: https://github-app-store-preview.vercel.app/api/token
+  PREVIEW_AUDIENCE: https://github-app-store-preview.vercel.app
+  PROD_TOKEN_ENDPOINT: https://github-app-manager.vercel.app/api/token
+  PROD_AUDIENCE: https://github-app-manager.vercel.app
+  APP_ID: "6220512"
+
+jobs:
+  preview_token_action:
+    name: preview — actions/token
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Exchange via actions/token (preview)
+        id: tok
+        uses: ./actions/token
+        with:
+          app-id: ${{ env.APP_ID }}
+          token-endpoint: ${{ env.PREVIEW_TOKEN_ENDPOINT }}
+          audience: ${{ env.PREVIEW_AUDIENCE }}
+          protection-bypass: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+      - name: Assert scope + metadata allow
+        env:
+          GH_TOKEN: ${{ steps.tok.outputs.access-token }}
+          SCOPE: ${{ steps.tok.outputs.scope }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          echo "scope=$SCOPE"
+          [ "$SCOPE" = "metadata:read" ]
+          gh api "repos/$REPO" --jq .full_name
+      - name: Assert contents denied
+        env:
+          GH_TOKEN: ${{ steps.tok.outputs.access-token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          set +e
+          out=$(gh api "repos/$REPO/contents/README.md" 2>&1)
+          code=$?
+          set -e
+          [ $code -ne 0 ] || { echo "unexpected contents access: $out"; exit 1; }
+          echo "correctly denied"
+
+  preview_cli_action:
+    name: preview — actions/cli
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Exchange via actions/cli (preview)
+        uses: ./actions/cli
+        with:
+          app-id: ${{ env.APP_ID }}
+          token-endpoint: ${{ env.PREVIEW_TOKEN_ENDPOINT }}
+          audience: ${{ env.PREVIEW_AUDIENCE }}
+          protection-bypass: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          run: |
+            set -euo pipefail
+            name=$(gh api "repos/$GITHUB_REPOSITORY" --jq .full_name)
+            echo "cli ok: $name"
+
+  prod_token_action:
+    name: production — actions/token
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Exchange via actions/token (production)
+        id: tok
+        uses: ./actions/token
+        with:
+          app-id: ${{ env.APP_ID }}
+          token-endpoint: ${{ env.PROD_TOKEN_ENDPOINT }}
+          audience: ${{ env.PROD_AUDIENCE }}
+      - name: Assert scope + metadata allow
+        env:
+          GH_TOKEN: ${{ steps.tok.outputs.access-token }}
+          SCOPE: ${{ steps.tok.outputs.scope }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          echo "scope=$SCOPE"
+          [ "$SCOPE" = "metadata:read" ]
+          gh api "repos/$REPO" --jq .full_name
+      - name: Assert contents denied
+        env:
+          GH_TOKEN: ${{ steps.tok.outputs.access-token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          set +e
+          out=$(gh api "repos/$REPO/contents/README.md" 2>&1)
+          code=$?
+          set -e
+          [ $code -ne 0 ] || { echo "unexpected contents access: $out"; exit 1; }
+          echo "correctly denied"
