@@ -282,7 +282,7 @@ console.log(`Created ${issue.html_url}`)
 
 | Trigger | Targets |
 | --- | --- |
-| **pull_request** | this commit’s Vercel Preview URL; also dispatches oidc-tests private allow/deny with that endpoint |
+| **pull_request** | this commit’s Vercel Preview URL; also dispatches oidc-suite + private allow/deny with that endpoint |
 | **push** / **workflow_dispatch** | stable preview alias and/or production (`target`: `all` \| `preview` \| `production`) |
 
 OIDC audience is always the env’s `APP_BASE_URL` (`https://github-app-store-preview.vercel.app` or `https://github-app-manager.vercel.app`), even when the request hits a per-commit Preview deploy URL. Same idea as oidc-suite’s `target=preview|production`.

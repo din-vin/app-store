@@ -197,10 +197,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - id: oidc-suite
+            workflow: suite.yml
+            poll_seconds: "8"
           - id: private-allow
             workflow: action-token-private-allow.yml
+            poll_seconds: "5"
           - id: private-deny
             workflow: action-token-private-deny.yml
+            poll_seconds: "5"
     steps:
       - uses: actions/checkout@v7
       - name: Dispatch + mirror remote run
@@ -220,4 +225,4 @@ jobs:
             --name-prefix "oidc / ${{ matrix.id }}" \
             --input "token-endpoint=${{ needs.resolve.outputs.token_endpoint }}" \
             --input "audience=${{ needs.resolve.outputs.audience }}" \
-            --poll-seconds 5
+            --poll-seconds "${{ matrix.poll_seconds }}"
