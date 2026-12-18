@@ -280,11 +280,11 @@ console.log(`Created ${issue.html_url}`)
 
 | Check | When | Token URL | OIDC audience |
 | --- | --- | --- | --- |
-| **preview-deploy-smoke** | every PR | the Vercel Preview URL for that commit (`…vercel.app/api/token`) | `https://github-app-store-preview.vercel.app` (Preview `APP_BASE_URL`) |
-| **actions-smoke** (path filter) | changes to `actions/**` | stable preview alias + production | preview alias / `https://github-app-manager.vercel.app` |
-| **oidc-tests** private allow/deny | dispatched from preview-deploy-smoke (and push) | same Preview deploy URL (or stable alias) | preview alias |
+| **actions-smoke** (PR) | every pull request | this commit’s Vercel Preview URL (`…vercel.app/api/token`) | `https://github-app-store-preview.vercel.app` (Preview `APP_BASE_URL`) |
+| **actions-smoke** (push/dispatch) | changes to `actions/**` or manual | stable preview alias + production | preview alias / `https://github-app-manager.vercel.app` |
+| **oidc-tests** private allow/deny | dispatched from the PR smoke (and on push) | same Preview deploy URL (or stable alias) | preview alias |
 
-`preview-deploy-smoke` waits for the GitHub Deployment `Preview` status from the Vercel integration, then runs local `actions/token` + `actions/cli` against that URL and dispatches private-repo contents allow/deny in `gh-app-tests/oidc-tests` with the same endpoint.
+On PRs, `actions-smoke` waits for the GitHub Deployment `Preview` status from the Vercel integration, then runs local `actions/token` + `actions/cli` against that URL and dispatches private-repo contents allow/deny in `gh-app-tests/oidc-tests` with the same endpoint.
 
 ## Release
 
