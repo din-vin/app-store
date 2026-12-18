@@ -278,13 +278,14 @@ console.log(`Created ${issue.html_url}`)
 
 ## CI smoke URLs
 
-| Check | When | Token URL | OIDC audience |
-| --- | --- | --- | --- |
-| **actions-smoke** (PR) | every pull request | this commit’s Vercel Preview URL (`…vercel.app/api/token`) | `https://github-app-store-preview.vercel.app` (Preview `APP_BASE_URL`) |
-| **actions-smoke** (push/dispatch) | changes to `actions/**` or manual | stable preview alias + production | preview alias / `https://github-app-manager.vercel.app` |
-| **oidc-tests** private allow/deny | dispatched from the PR smoke (and on push) | same Preview deploy URL (or stable alias) | preview alias |
+`actions-smoke` is one job path. A **resolve** step builds a matrix of `{ token_endpoint, audience, bypass }`; the same metadata + private-deny + CLI steps run for each entry.
 
-On PRs, `actions-smoke` waits for the GitHub Deployment `Preview` status from the Vercel integration, then runs local `actions/token` + `actions/cli` against that URL and dispatches private-repo contents allow/deny in `gh-app-tests/oidc-tests` with the same endpoint.
+| Trigger | Targets |
+| --- | --- |
+| **pull_request** | this commit’s Vercel Preview URL; also dispatches oidc-tests private allow/deny with that endpoint |
+| **push** / **workflow_dispatch** | stable preview alias and/or production (`target`: `all` \| `preview` \| `production`) |
+
+OIDC audience is always the env’s `APP_BASE_URL` (`https://github-app-store-preview.vercel.app` or `https://github-app-manager.vercel.app`), even when the request hits a per-commit Preview deploy URL. Same idea as oidc-suite’s `target=preview|production`.
 
 ## Release
 

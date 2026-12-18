@@ -1,11 +1,16 @@
 name: actions-smoke
 
-# Exercises local composite actions.
-# - Path/push + workflow_dispatch: stable preview alias + production
-# - pull_request: wait for this SHA's Vercel Preview URL, smoke against it,
-#   and dispatch oidc-tests private contents allow/deny on that URL
+# One smoke path; resolve picks endpoint/audience/bypass per target.
+# - pull_request → this SHA's Vercel Preview deploy URL (+ private allow/deny)
+# - push / workflow_dispatch → stable preview alias and production
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: Which endpoint(s) to smoke
+        type: choice
+        options: [all, preview, production]
+        default: all
   pull_request:
   push:
     paths:
@@ -20,9 +25,8 @@ permissions:
   statuses: read
 
 env:
-  PREVIEW_TOKEN_ENDPOINT: https://github-app-store-preview.vercel.app/api/token
+  PREVIEW_ALIAS_ENDPOINT: https://github-app-store-preview.vercel.app/api/token
   PREVIEW_AUDIENCE: https://github-app-store-preview.vercel.app
-  # Prod APP_BASE_URL; /api/token may 307 to github-app-store (actions follow redirects).
   PROD_TOKEN_ENDPOINT: https://github-app-manager.vercel.app/api/token
   PROD_AUDIENCE: https://github-app-manager.vercel.app
   META_APP_ID: "6220512"
@@ -30,81 +34,126 @@ env:
   OIDC_TESTS_REPO: gh-app-tests/oidc-tests
 
 jobs:
-  resolve_preview_deploy:
-    name: wait for Vercel Preview URL
-    if: github.event_name == 'pull_request'
+  resolve:
+    name: resolve targets
     runs-on: ubuntu-latest
     outputs:
-      deployment_url: ${{ steps.wait.outputs.deployment_url }}
-      token_endpoint: ${{ steps.wait.outputs.token_endpoint }}
+      matrix: ${{ steps.out.outputs.matrix }}
+      run_private: ${{ steps.out.outputs.run_private }}
+      private_endpoint: ${{ steps.out.outputs.private_endpoint }}
+      private_audience: ${{ steps.out.outputs.private_audience }}
     steps:
-      - name: Wait for successful Preview deployment
-        id: wait
+      - name: Build target matrix
+        id: out
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          INPUT_TARGET: ${{ inputs.target || 'all' }}
         run: |
           set -euo pipefail
-          echo "Waiting for Vercel Preview deployment of $SHA"
-          url=""
-          for i in $(seq 1 90); do
-            dep_id=$(gh api "repos/$GITHUB_REPOSITORY/deployments?sha=$SHA&environment=Preview&per_page=5" \
-              --jq '.[0].id // empty')
-            if [ -n "${dep_id:-}" ]; then
-              status_json=$(gh api "repos/$GITHUB_REPOSITORY/deployments/$dep_id/statuses" --jq '.[0] // {}')
-              state=$(printf '%s' "$status_json" | jq -r '.state // empty')
-              env_url=$(printf '%s' "$status_json" | jq -r '.environment_url // .target_url // empty')
-              echo "attempt=$i deployment=$dep_id state=${state:-?} url=${env_url:-?}"
-              if [ "$state" = success ] && [ -n "$env_url" ]; then
-                url="$env_url"
-                break
-              fi
-              if [ "$state" = failure ] || [ "$state" = error ]; then
-                echo "::error::Vercel Preview deployment $dep_id ended in $state"
-                exit 1
-              fi
-            else
-              echo "attempt=$i no Preview deployment yet"
-            fi
-            sleep 10
-          done
-          if [ -z "$url" ]; then
-            echo "::error::Timed out waiting for Vercel Preview URL for $SHA"
-            exit 1
-          fi
-          url="${url%/}"
-          echo "deployment_url=$url" >> "$GITHUB_OUTPUT"
-          echo "token_endpoint=$url/api/token" >> "$GITHUB_OUTPUT"
-          {
-            echo "### Preview deploy"
-            echo "- sha: \`$SHA\`"
-            echo "- url: $url"
-          } >> "$GITHUB_STEP_SUMMARY"
+          run_private=false
+          private_endpoint=
+          private_audience=
 
-  preview_deploy_metadata:
-    name: PR deploy — metadata + private deny
-    if: github.event_name == 'pull_request'
-    needs: resolve_preview_deploy
+          if [ "$EVENT" = pull_request ]; then
+            echo "Waiting for Vercel Preview deployment of $SHA"
+            url=""
+            for i in $(seq 1 90); do
+              dep_id=$(gh api "repos/$GITHUB_REPOSITORY/deployments?sha=$SHA&environment=Preview&per_page=5" \
+                --jq '.[0].id // empty')
+              if [ -n "${dep_id:-}" ]; then
+                status_json=$(gh api "repos/$GITHUB_REPOSITORY/deployments/$dep_id/statuses" --jq '.[0] // {}')
+                state=$(printf '%s' "$status_json" | jq -r '.state // empty')
+                env_url=$(printf '%s' "$status_json" | jq -r '.environment_url // .target_url // empty')
+                echo "attempt=$i deployment=$dep_id state=${state:-?} url=${env_url:-?}"
+                if [ "$state" = success ] && [ -n "$env_url" ]; then
+                  url="${env_url%/}"
+                  break
+                fi
+                if [ "$state" = failure ] || [ "$state" = error ]; then
+                  echo "::error::Vercel Preview deployment $dep_id ended in $state"
+                  exit 1
+                fi
+              else
+                echo "attempt=$i no Preview deployment yet"
+              fi
+              sleep 10
+            done
+            if [ -z "$url" ]; then
+              echo "::error::Timed out waiting for Vercel Preview URL for $SHA"
+              exit 1
+            fi
+            matrix=$(jq -cn \
+              --arg name "pr-deploy" \
+              --arg endpoint "$url/api/token" \
+              --arg audience "$PREVIEW_AUDIENCE" \
+              --argjson bypass true \
+              '[{name:$name, token_endpoint:$endpoint, audience:$audience, bypass:$bypass}]')
+            run_private=true
+            private_endpoint="$url/api/token"
+            private_audience="$PREVIEW_AUDIENCE"
+            {
+              echo "### Resolve"
+              echo "- sha: \`$SHA\`"
+              echo "- deploy: $url"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            target="${INPUT_TARGET:-all}"
+            rows='[]'
+            if [ "$target" = all ] || [ "$target" = preview ]; then
+              rows=$(jq -cn --argjson rows "$rows" \
+                --arg endpoint "$PREVIEW_ALIAS_ENDPOINT" \
+                --arg audience "$PREVIEW_AUDIENCE" \
+                '$rows + [{name:"preview", token_endpoint:$endpoint, audience:$audience, bypass:true}]')
+            fi
+            if [ "$target" = all ] || [ "$target" = production ]; then
+              rows=$(jq -cn --argjson rows "$rows" \
+                --arg endpoint "$PROD_TOKEN_ENDPOINT" \
+                --arg audience "$PROD_AUDIENCE" \
+                '$rows + [{name:"production", token_endpoint:$endpoint, audience:$audience, bypass:false}]')
+            fi
+            matrix="$rows"
+            {
+              echo "### Resolve"
+              echo "- target input: \`$target\`"
+              echo "- matrix: \`$matrix\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "run_private=$run_private" >> "$GITHUB_OUTPUT"
+          echo "private_endpoint=$private_endpoint" >> "$GITHUB_OUTPUT"
+          echo "private_audience=$private_audience" >> "$GITHUB_OUTPUT"
+
+  smoke:
+    name: ${{ matrix.name }} — metadata + private deny
+    needs: resolve
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.resolve.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
-      - name: Exchange via actions/token (this deploy)
+      - name: Exchange via actions/token
         id: tok
         uses: ./actions/token
         with:
           app-id: ${{ env.META_APP_ID }}
-          token-endpoint: ${{ needs.resolve_preview_deploy.outputs.token_endpoint }}
-          audience: ${{ env.PREVIEW_AUDIENCE }}
-          protection-bypass: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          token-endpoint: ${{ matrix.token_endpoint }}
+          audience: ${{ matrix.audience }}
+          protection-bypass: ${{ matrix.bypass && secrets.VERCEL_AUTOMATION_BYPASS_SECRET || '' }}
       - name: Metadata allow on this repo
         env:
           GH_TOKEN: ${{ steps.tok.outputs.access-token }}
           SCOPE: ${{ steps.tok.outputs.scope }}
           REPO: ${{ github.repository }}
-          DEPLOY_URL: ${{ needs.resolve_preview_deploy.outputs.deployment_url }}
+          TARGET: ${{ matrix.name }}
+          ENDPOINT: ${{ matrix.token_endpoint }}
         run: |
           set -euo pipefail
-          echo "deploy=$DEPLOY_URL"
+          echo "target=$TARGET endpoint=$ENDPOINT"
           echo "scope=$SCOPE"
           [ "$SCOPE" = "metadata:read" ]
           gh api "repos/$REPO" --jq .full_name
@@ -124,25 +173,25 @@ jobs:
         uses: ./actions/cli
         with:
           app-id: ${{ env.META_APP_ID }}
-          token-endpoint: ${{ needs.resolve_preview_deploy.outputs.token_endpoint }}
-          audience: ${{ env.PREVIEW_AUDIENCE }}
-          protection-bypass: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          token-endpoint: ${{ matrix.token_endpoint }}
+          audience: ${{ matrix.audience }}
+          protection-bypass: ${{ matrix.bypass && secrets.VERCEL_AUTOMATION_BYPASS_SECRET || '' }}
           run: |
             set -euo pipefail
             gh api "repos/$GITHUB_REPOSITORY" --jq .full_name
 
-  private_contents_on_deploy:
-    name: PR deploy — private allow/deny
-    if: github.event_name == 'pull_request'
-    needs: resolve_preview_deploy
+  private_contents:
+    name: private allow/deny
+    needs: resolve
+    if: needs.resolve.outputs.run_private == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Dispatch oidc-tests private allow + deny
         id: dispatch
         env:
           GH_TOKEN: ${{ secrets.OIDC_TESTS_TOKEN }}
-          TOKEN_ENDPOINT: ${{ needs.resolve_preview_deploy.outputs.token_endpoint }}
-          AUDIENCE: ${{ env.PREVIEW_AUDIENCE }}
+          TOKEN_ENDPOINT: ${{ needs.resolve.outputs.private_endpoint }}
+          AUDIENCE: ${{ needs.resolve.outputs.private_audience }}
         run: |
           set -euo pipefail
           for wf in action-token-private-allow.yml action-token-private-deny.yml; do
@@ -157,8 +206,6 @@ jobs:
             --json databaseId,event,createdAt --jq '[.[]|select(.event=="workflow_dispatch")][0].databaseId')
           echo "allow_id=$allow_id" >> "$GITHUB_OUTPUT"
           echo "deny_id=$deny_id" >> "$GITHUB_OUTPUT"
-          echo "allow=https://github.com/$OIDC_TESTS_REPO/actions/runs/$allow_id"
-          echo "deny=https://github.com/$OIDC_TESTS_REPO/actions/runs/$deny_id"
 
       - name: Wait for private allow
         env:
@@ -183,94 +230,11 @@ jobs:
         env:
           ALLOW_ID: ${{ steps.dispatch.outputs.allow_id }}
           DENY_ID: ${{ steps.dispatch.outputs.deny_id }}
-          DEPLOY_URL: ${{ needs.resolve_preview_deploy.outputs.deployment_url }}
+          ENDPOINT: ${{ needs.resolve.outputs.private_endpoint }}
         run: |
           {
-            echo "### Private contents on deploy URL"
-            echo "- deploy: $DEPLOY_URL"
+            echo "### Private contents"
+            echo "- endpoint: \`$ENDPOINT\`"
             echo "- allow: https://github.com/$OIDC_TESTS_REPO/actions/runs/${ALLOW_ID:-unknown}"
             echo "- deny: https://github.com/$OIDC_TESTS_REPO/actions/runs/${DENY_ID:-unknown}"
           } >> "$GITHUB_STEP_SUMMARY"
-
-  preview_metadata:
-    name: preview alias — metadata + private deny
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Exchange via actions/token
-        id: tok
-        uses: ./actions/token
-        with:
-          app-id: ${{ env.META_APP_ID }}
-          token-endpoint: ${{ env.PREVIEW_TOKEN_ENDPOINT }}
-          audience: ${{ env.PREVIEW_AUDIENCE }}
-          protection-bypass: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
-      - name: Metadata allow on this repo
-        env:
-          GH_TOKEN: ${{ steps.tok.outputs.access-token }}
-          SCOPE: ${{ steps.tok.outputs.scope }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          echo "scope=$SCOPE"
-          [ "$SCOPE" = "metadata:read" ]
-          gh api "repos/$REPO" --jq .full_name
-      - name: Private contents denied (metadata-only token)
-        env:
-          GH_TOKEN: ${{ steps.tok.outputs.access-token }}
-          PRIVATE_REPO: ${{ env.PRIVATE_REPO }}
-        run: |
-          set -euo pipefail
-          set +e
-          out=$(gh api "repos/$PRIVATE_REPO/contents/README.md" --jq .name 2>&1)
-          code=$?
-          set -e
-          [ $code -ne 0 ] || { echo "unexpected private contents access: $out"; exit 1; }
-          echo "correctly denied private contents"
-      - name: CLI action metadata
-        uses: ./actions/cli
-        with:
-          app-id: ${{ env.META_APP_ID }}
-          token-endpoint: ${{ env.PREVIEW_TOKEN_ENDPOINT }}
-          audience: ${{ env.PREVIEW_AUDIENCE }}
-          protection-bypass: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
-          run: |
-            set -euo pipefail
-            gh api "repos/$GITHUB_REPOSITORY" --jq .full_name
-
-  prod_metadata:
-    name: production — metadata + private deny
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Exchange via actions/token (production)
-        id: tok
-        uses: ./actions/token
-        with:
-          app-id: ${{ env.META_APP_ID }}
-          token-endpoint: ${{ env.PROD_TOKEN_ENDPOINT }}
-          audience: ${{ env.PROD_AUDIENCE }}
-      - name: Metadata allow
-        env:
-          GH_TOKEN: ${{ steps.tok.outputs.access-token }}
-          SCOPE: ${{ steps.tok.outputs.scope }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          echo "scope=$SCOPE"
-          [ "$SCOPE" = "metadata:read" ]
-          gh api "repos/$REPO" --jq .full_name
-      - name: Private contents denied
-        env:
-          GH_TOKEN: ${{ steps.tok.outputs.access-token }}
-          PRIVATE_REPO: ${{ env.PRIVATE_REPO }}
-        run: |
-          set -euo pipefail
-          set +e
-          out=$(gh api "repos/$PRIVATE_REPO/contents/README.md" --jq .name 2>&1)
-          code=$?
-          set -e
-          [ $code -ne 0 ] || { echo "unexpected private contents access: $out"; exit 1; }
-          echo "correctly denied private contents"
