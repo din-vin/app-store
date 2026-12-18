@@ -31,6 +31,22 @@ export const manifestStates = pgTable('manifest_states', {
   expiresAt: timestamp('expires_at').notNull(),
 })
 
+/** Org audit / security log uploads waiting for a DFIR indexer workflow. */
+export const auditUploads = pgTable('audit_uploads', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull(),
+  orgLogin: text('org_login').notNull(),
+  filename: text('filename').notNull(),
+  contentType: text('content_type').notNull(),
+  byteSize: text('byte_size').notNull(),
+  blobUrl: text('blob_url').notNull(),
+  blobPathname: text('blob_pathname').notNull(),
+  uploadedBy: text('uploaded_by').notNull(),
+  status: text('status').notNull().default('pending'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+  consumedAt: timestamp('consumed_at'),
+})
+
 /** job_workflow_ref -> token grant, per app. `repositories` is ["*"] or repository names. */
 export const workflowRules = pgTable(
   'workflow_rules',

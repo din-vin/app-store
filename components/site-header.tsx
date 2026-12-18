@@ -17,6 +17,9 @@ export async function SiteHeader() {
           <Link href="/apps" className="text-muted-foreground hover:text-foreground">
             Apps
           </Link>
+          <Link href="/audit" className="text-muted-foreground hover:text-foreground">
+            Audit
+          </Link>
           {session?.user ? (
             <SignOutButton />
           ) : (
