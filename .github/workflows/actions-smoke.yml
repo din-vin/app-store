@@ -1,6 +1,6 @@
 name: actions-smoke
 
-# Exercises the local composite actions against preview + production.
+# Exercises local composite actions. Private-repo contents checks use gh-app-tests/repo-target.
 on:
   workflow_dispatch:
   push:
@@ -16,25 +16,28 @@ permissions:
 env:
   PREVIEW_TOKEN_ENDPOINT: https://github-app-store-preview.vercel.app/api/token
   PREVIEW_AUDIENCE: https://github-app-store-preview.vercel.app
-  PROD_TOKEN_ENDPOINT: https://github-app-manager.vercel.app/api/token
-  PROD_AUDIENCE: https://github-app-manager.vercel.app
-  APP_ID: "6220512"
+  # Production alias redirects here from github-app-manager.vercel.app
+  PROD_TOKEN_ENDPOINT: https://github-app-store.vercel.app/api/token
+  PROD_AUDIENCE: https://github-app-store.vercel.app
+  META_APP_ID: "6220512"
+  PRIVATE_APP_ID: "6286622"
+  PRIVATE_REPO: gh-app-tests/repo-target
 
 jobs:
-  preview_token_action:
-    name: preview — actions/token
+  preview_metadata:
+    name: preview — metadata (actions/token + cli)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Exchange via actions/token (preview)
+      - name: Exchange via actions/token
         id: tok
         uses: ./actions/token
         with:
-          app-id: ${{ env.APP_ID }}
+          app-id: ${{ env.META_APP_ID }}
           token-endpoint: ${{ env.PREVIEW_TOKEN_ENDPOINT }}
           audience: ${{ env.PREVIEW_AUDIENCE }}
           protection-bypass: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
-      - name: Assert scope + metadata allow
+      - name: Metadata allow on this repo
         env:
           GH_TOKEN: ${{ steps.tok.outputs.access-token }}
           SCOPE: ${{ steps.tok.outputs.scope }}
@@ -44,39 +47,55 @@ jobs:
           echo "scope=$SCOPE"
           [ "$SCOPE" = "metadata:read" ]
           gh api "repos/$REPO" --jq .full_name
-      - name: Assert issues write denied
+      - name: Private contents denied (metadata-only token)
         env:
           GH_TOKEN: ${{ steps.tok.outputs.access-token }}
-          REPO: ${{ github.repository }}
+          PRIVATE_REPO: ${{ env.PRIVATE_REPO }}
         run: |
           set -euo pipefail
-          # Public contents can succeed without contents:read; issues:write must fail for metadata-only.
           set +e
-          out=$(gh api "repos/$REPO/issues" -f title="actions-smoke should fail" -f body="deny probe" 2>&1)
+          out=$(gh api "repos/$PRIVATE_REPO/contents/README.md" --jq .name 2>&1)
           code=$?
           set -e
-          [ $code -ne 0 ] || { echo "unexpected issue create: $out"; exit 1; }
-          echo "correctly denied issues:write"
-
-  preview_cli_action:
-    name: preview — actions/cli
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Exchange via actions/cli (preview)
+          [ $code -ne 0 ] || { echo "unexpected private contents access: $out"; exit 1; }
+          echo "correctly denied private contents"
+      - name: CLI action metadata
         uses: ./actions/cli
         with:
-          app-id: ${{ env.APP_ID }}
+          app-id: ${{ env.META_APP_ID }}
           token-endpoint: ${{ env.PREVIEW_TOKEN_ENDPOINT }}
           audience: ${{ env.PREVIEW_AUDIENCE }}
           protection-bypass: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
           run: |
             set -euo pipefail
-            name=$(gh api "repos/$GITHUB_REPOSITORY" --jq .full_name)
-            echo "cli ok: $name"
+            gh api "repos/$GITHUB_REPOSITORY" --jq .full_name
 
-  prod_token_action:
-    name: production — actions/token
+  preview_private_contents:
+    name: preview — private contents allow (actions/token)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Exchange via actions/token (contents on private target)
+        id: tok
+        uses: ./actions/token
+        with:
+          app-id: ${{ env.PRIVATE_APP_ID }}
+          token-endpoint: ${{ env.PREVIEW_TOKEN_ENDPOINT }}
+          audience: ${{ env.PREVIEW_AUDIENCE }}
+          protection-bypass: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+      - name: Allow private README read
+        env:
+          GH_TOKEN: ${{ steps.tok.outputs.access-token }}
+          SCOPE: ${{ steps.tok.outputs.scope }}
+          PRIVATE_REPO: ${{ env.PRIVATE_REPO }}
+        run: |
+          set -euo pipefail
+          echo "scope=$SCOPE"
+          echo "$SCOPE" | grep -q 'contents:read'
+          gh api "repos/$PRIVATE_REPO/contents/README.md" --jq .name
+
+  prod_metadata:
+    name: production — metadata (actions/token)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -84,10 +103,10 @@ jobs:
         id: tok
         uses: ./actions/token
         with:
-          app-id: ${{ env.APP_ID }}
+          app-id: ${{ env.META_APP_ID }}
           token-endpoint: ${{ env.PROD_TOKEN_ENDPOINT }}
           audience: ${{ env.PROD_AUDIENCE }}
-      - name: Assert scope + metadata allow
+      - name: Metadata allow
         env:
           GH_TOKEN: ${{ steps.tok.outputs.access-token }}
           SCOPE: ${{ steps.tok.outputs.scope }}
@@ -97,16 +116,15 @@ jobs:
           echo "scope=$SCOPE"
           [ "$SCOPE" = "metadata:read" ]
           gh api "repos/$REPO" --jq .full_name
-      - name: Assert issues write denied
+      - name: Private contents denied
         env:
           GH_TOKEN: ${{ steps.tok.outputs.access-token }}
-          REPO: ${{ github.repository }}
+          PRIVATE_REPO: ${{ env.PRIVATE_REPO }}
         run: |
           set -euo pipefail
-          # Public contents can succeed without contents:read; issues:write must fail for metadata-only.
           set +e
-          out=$(gh api "repos/$REPO/issues" -f title="actions-smoke should fail" -f body="deny probe" 2>&1)
+          out=$(gh api "repos/$PRIVATE_REPO/contents/README.md" --jq .name 2>&1)
           code=$?
           set -e
-          [ $code -ne 0 ] || { echo "unexpected issue create: $out"; exit 1; }
-          echo "correctly denied issues:write"
+          [ $code -ne 0 ] || { echo "unexpected private contents access: $out"; exit 1; }
+          echo "correctly denied private contents"

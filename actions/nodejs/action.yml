@@ -90,7 +90,7 @@ runs:
         if [ -n "${INPUT_PROTECTION_BYPASS:-}" ]; then
           headers+=(-H "x-vercel-protection-bypass: $INPUT_PROTECTION_BYPASS")
         fi
-        status=$(curl -sS -o "$workdir/response.json" -w '%{http_code}' -X POST "$INPUT_TOKEN_ENDPOINT" \
+        status=$(curl -sS -L -o "$workdir/response.json" -w '%{http_code}' -X POST "$INPUT_TOKEN_ENDPOINT" \
           "${headers[@]}" "${args[@]}")
         if [[ "$status" != "200" ]]; then
           reason=$(jq -r '[.error, .error_description] | map(select(. != null)) | join(": ")' "$workdir/response.json" 2>/dev/null || head -c 300 "$workdir/response.json")
