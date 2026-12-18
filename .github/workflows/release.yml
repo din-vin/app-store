@@ -71,11 +71,11 @@ jobs:
       - name: Wait for preview suite
         env:
           GH_TOKEN: ${{ secrets.OIDC_TESTS_TOKEN || secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ steps.dispatch.outputs.run_id }}
         run: |
           set -euo pipefail
-          run_id="${{ steps.dispatch.outputs.run_id }}"
-          gh run watch "$run_id" -R "$OIDC_TESTS_REPO" --exit-status
-          conclusion=$(gh run view "$run_id" -R "$OIDC_TESTS_REPO" --json conclusion --jq .conclusion)
+          gh run watch "$RUN_ID" -R "$OIDC_TESTS_REPO" --exit-status
+          conclusion=$(gh run view "$RUN_ID" -R "$OIDC_TESTS_REPO" --json conclusion --jq .conclusion)
           echo "conclusion=$conclusion"
           [ "$conclusion" = success ]
 
@@ -83,9 +83,9 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ secrets.OIDC_TESTS_TOKEN || secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ steps.dispatch.outputs.run_id }}
         run: |
-          run_id="${{ steps.dispatch.outputs.run_id }}"
-          url="https://github.com/$OIDC_TESTS_REPO/actions/runs/${run_id:-unknown}"
+          url="https://github.com/$OIDC_TESTS_REPO/actions/runs/${RUN_ID:-unknown}"
           echo "### Preview oidc-suite" >> "$GITHUB_STEP_SUMMARY"
           echo "Run: $url" >> "$GITHUB_STEP_SUMMARY"
 
@@ -106,13 +106,19 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUMP: ${{ inputs.bump || 'patch' }}
         run: |
           set -euo pipefail
-          explicit="${{ inputs.version }}"
-          bump="${{ inputs.bump || 'patch' }}"
+          explicit="${INPUT_VERSION:-}"
+          bump="${INPUT_BUMP:-patch}"
           latest=$(git tag -l 'v*.*.*' --sort=-v:refname | head -1 || true)
           if [ -n "$explicit" ]; then
             ver="${explicit#v}"
+            if ! [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::version must be SemVer X.Y.Z (optional v prefix); got: $explicit"
+              exit 1
+            fi
           elif [ -z "${latest:-}" ]; then
             ver="0.1.0"
           else
@@ -122,7 +128,7 @@ jobs:
               major) major=$((major+1)); minor=0; patch=0 ;;
               minor) minor=$((minor+1)); patch=0 ;;
               patch) patch=$((patch+1)) ;;
-              *) echo "unknown bump $bump"; exit 1 ;;
+              *) echo "::error::unknown bump $bump"; exit 1 ;;
             esac
             ver="${major}.${minor}.${patch}"
           fi
@@ -134,27 +140,35 @@ jobs:
       - name: Create tag and release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VER: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          tag="${{ steps.version.outputs.tag }}"
-          ver="${{ steps.version.outputs.version }}"
-          git tag -a "$tag" -m "Release $tag"
-          git push origin "$tag"
+          if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::internal version is not SemVer: $VER"
+            exit 1
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::internal tag is not vX.Y.Z: $TAG"
+            exit 1
+          fi
+          git tag -a "$TAG" -m "Release $TAG"
+          git push origin "$TAG"
           # Move / create major tag (v1, v0, ...) for action consumers
-          major="v${ver%%.*}"
-          git tag -f "$major" "$tag"
+          major="v${VER%%.*}"
+          git tag -f "$major" "$TAG"
           git push -f origin "$major"
-          gh release create "$tag" \
-            --title "$tag" \
+          gh release create "$TAG" \
+            --title "$TAG" \
             --generate-notes \
             --verify-tag
           {
-            echo "### Release $tag"
+            echo "### Release $TAG"
             echo ""
             echo "Pin composite actions with:"
             echo '```'
-            echo "uses: din-vin/github-token/actions/token@${tag}"
-            echo "uses: din-vin/github-token/actions/token@${major}"
+            echo "uses: din-vin/github-token/actions/token@$TAG"
+            echo "uses: din-vin/github-token/actions/token@$major"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -201,17 +215,19 @@ jobs:
       - name: Allowed — metadata read
         env:
           GH_TOKEN: ${{ steps.exchange.outputs.access-token }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          gh api "repos/${{ github.repository }}" --jq .full_name
+          gh api "repos/$REPO" --jq .full_name
 
       - name: Denied — contents read
         env:
           GH_TOKEN: ${{ steps.exchange.outputs.access-token }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           set +e
-          out=$(gh api "repos/${{ github.repository }}/contents/README.md" 2>&1)
+          out=$(gh api "repos/$REPO/contents/README.md" 2>&1)
           code=$?
           set -e
           if [ $code -eq 0 ]; then
@@ -221,11 +237,14 @@ jobs:
           echo "correctly denied contents: $out"
 
       - name: Summary
+        env:
+          SCOPE: ${{ steps.exchange.outputs.scope }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
         run: |
           {
             echo "### Post-prod smoke"
             echo "- endpoint: \`$PROD_TOKEN_ENDPOINT\`"
             echo "- app: \`$PROD_APP_ID\`"
-            echo "- scope: \`${{ steps.exchange.outputs.scope }}\`"
-            echo "- release: \`${{ needs.release.outputs.tag }}\`"
+            echo "- scope: \`$SCOPE\`"
+            echo "- release: \`$RELEASE_TAG\`"
           } >> "$GITHUB_STEP_SUMMARY"
