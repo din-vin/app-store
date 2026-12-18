@@ -287,6 +287,8 @@ console.log(`Created ${issue.html_url}`)
 
 OIDC audience is always the env’s `APP_BASE_URL` (`https://github-app-store-preview.vercel.app` or `https://github-app-manager.vercel.app`), even when the request hits a per-commit Preview deploy URL. Same idea as oidc-suite’s `target=preview|production`.
 
+Remote oidc-tests runs are mirrored onto this repo with [`scripts/mirror-remote-run.sh`](scripts/mirror-remote-run.sh): each remote job becomes a Check Run on the PR/commit head and updates as that job finishes (also used by **release** for preview oidc-suite scenarios).
+
 ## Release
 
 GitHub Actions → **release** (workflow dispatch) on `main`:

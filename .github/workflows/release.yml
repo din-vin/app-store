@@ -31,6 +31,7 @@ permissions:
   contents: write
   id-token: write
   actions: read
+  checks: write
 
 env:
   OIDC_TESTS_REPO: gh-app-tests/oidc-tests
@@ -46,48 +47,22 @@ jobs:
     if: ${{ inputs.skip_preview_suite != true && inputs.skip_preview_suite != 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger oidc-suite (preview)
-        id: dispatch
+      - uses: actions/checkout@v7
+      - name: Dispatch preview oidc-suite and mirror scenario checks
         env:
-          GH_TOKEN: ${{ secrets.OIDC_TESTS_TOKEN || secrets.GITHUB_TOKEN }}
+          REMOTE_GH_TOKEN: ${{ secrets.OIDC_TESTS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh workflow run "$OIDC_SUITE_WORKFLOW" -R "$OIDC_TESTS_REPO" --ref main -f target=preview
-          # Find the run we just created
-          for i in $(seq 1 30); do
-            run_id=$(gh run list -R "$OIDC_TESTS_REPO" --workflow "$OIDC_SUITE_WORKFLOW" --limit 5 \
-              --json databaseId,status,displayTitle,createdAt,event \
-              --jq '[.[] | select(.event=="workflow_dispatch")] | .[0].databaseId // empty')
-            if [ -n "${run_id:-}" ]; then
-              echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
-              echo "Dispatched run: https://github.com/$OIDC_TESTS_REPO/actions/runs/$run_id"
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "::error::Could not find dispatched oidc-suite run"
-          exit 1
-
-      - name: Wait for preview suite
-        env:
-          GH_TOKEN: ${{ secrets.OIDC_TESTS_TOKEN || secrets.GITHUB_TOKEN }}
-          RUN_ID: ${{ steps.dispatch.outputs.run_id }}
-        run: |
-          set -euo pipefail
-          gh run watch "$RUN_ID" -R "$OIDC_TESTS_REPO" --exit-status
-          conclusion=$(gh run view "$RUN_ID" -R "$OIDC_TESTS_REPO" --json conclusion --jq .conclusion)
-          echo "conclusion=$conclusion"
-          [ "$conclusion" = success ]
-
-      - name: Publish suite check annotation
-        if: always()
-        env:
-          GH_TOKEN: ${{ secrets.OIDC_TESTS_TOKEN || secrets.GITHUB_TOKEN }}
-          RUN_ID: ${{ steps.dispatch.outputs.run_id }}
-        run: |
-          url="https://github.com/$OIDC_TESTS_REPO/actions/runs/${RUN_ID:-unknown}"
-          echo "### Preview oidc-suite" >> "$GITHUB_STEP_SUMMARY"
-          echo "Run: $url" >> "$GITHUB_STEP_SUMMARY"
+          chmod +x scripts/mirror-remote-run.sh
+          scripts/mirror-remote-run.sh \
+            --repo "$OIDC_TESTS_REPO" \
+            --workflow "$OIDC_SUITE_WORKFLOW" \
+            --ref main \
+            --sha "$GITHUB_SHA" \
+            --name-prefix "oidc-suite" \
+            --input target=preview \
+            --poll-seconds 8
 
   release:
     name: tag and GitHub Release

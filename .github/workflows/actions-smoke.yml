@@ -1,8 +1,8 @@
 name: actions-smoke
 
 # One smoke path; resolve picks endpoint/audience/bypass per target.
-# - pull_request → this SHA's Vercel Preview deploy URL (+ private allow/deny)
-# - push / workflow_dispatch → stable preview alias and production
+# - pull_request → this SHA's Vercel Preview deploy URL (+ remote oidc-tests mirrored as checks)
+# - push / workflow_dispatch → stable preview alias and/or production
 on:
   workflow_dispatch:
     inputs:
@@ -17,12 +17,14 @@ on:
       - '.github/workflows/actions-smoke.yml'
       - 'actions/token/**'
       - 'actions/cli/**'
+      - 'scripts/mirror-remote-run.sh'
 
 permissions:
   id-token: write
   contents: read
   deployments: read
   statuses: read
+  checks: write
 
 env:
   PREVIEW_ALIAS_ENDPOINT: https://github-app-store-preview.vercel.app/api/token
@@ -39,9 +41,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.out.outputs.matrix }}
-      run_private: ${{ steps.out.outputs.run_private }}
-      private_endpoint: ${{ steps.out.outputs.private_endpoint }}
-      private_audience: ${{ steps.out.outputs.private_audience }}
+      run_remote: ${{ steps.out.outputs.run_remote }}
+      token_endpoint: ${{ steps.out.outputs.token_endpoint }}
+      audience: ${{ steps.out.outputs.audience }}
+      head_sha: ${{ steps.out.outputs.head_sha }}
     steps:
       - name: Build target matrix
         id: out
@@ -52,9 +55,10 @@ jobs:
           INPUT_TARGET: ${{ inputs.target || 'all' }}
         run: |
           set -euo pipefail
-          run_private=false
-          private_endpoint=
-          private_audience=
+          echo "head_sha=$SHA" >> "$GITHUB_OUTPUT"
+          run_remote=false
+          token_endpoint=
+          audience=
 
           if [ "$EVENT" = pull_request ]; then
             echo "Waiting for Vercel Preview deployment of $SHA"
@@ -90,9 +94,9 @@ jobs:
               --arg audience "$PREVIEW_AUDIENCE" \
               --argjson bypass true \
               '[{name:$name, token_endpoint:$endpoint, audience:$audience, bypass:$bypass}]')
-            run_private=true
-            private_endpoint="$url/api/token"
-            private_audience="$PREVIEW_AUDIENCE"
+            run_remote=true
+            token_endpoint="$url/api/token"
+            audience="$PREVIEW_AUDIENCE"
             {
               echo "### Resolve"
               echo "- sha: \`$SHA\`"
@@ -121,10 +125,12 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "run_private=$run_private" >> "$GITHUB_OUTPUT"
-          echo "private_endpoint=$private_endpoint" >> "$GITHUB_OUTPUT"
-          echo "private_audience=$private_audience" >> "$GITHUB_OUTPUT"
+          {
+            echo "matrix=$matrix"
+            echo "run_remote=$run_remote"
+            echo "token_endpoint=$token_endpoint"
+            echo "audience=$audience"
+          } >> "$GITHUB_OUTPUT"
 
   smoke:
     name: ${{ matrix.name }} — metadata + private deny
@@ -180,61 +186,38 @@ jobs:
             set -euo pipefail
             gh api "repos/$GITHUB_REPOSITORY" --jq .full_name
 
-  private_contents:
-    name: private allow/deny
+  # Each remote workflow is its own job (PR check). Jobs inside that remote run are
+  # also mirrored as Check Runs on the PR head so they light up as they finish.
+  remote_test:
+    name: remote / ${{ matrix.id }}
     needs: resolve
-    if: needs.resolve.outputs.run_private == 'true'
+    if: needs.resolve.outputs.run_remote == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: private-allow
+            workflow: action-token-private-allow.yml
+          - id: private-deny
+            workflow: action-token-private-deny.yml
     steps:
-      - name: Dispatch oidc-tests private allow + deny
-        id: dispatch
+      - uses: actions/checkout@v7
+      - name: Dispatch + mirror remote run
         env:
-          GH_TOKEN: ${{ secrets.OIDC_TESTS_TOKEN }}
-          TOKEN_ENDPOINT: ${{ needs.resolve.outputs.private_endpoint }}
-          AUDIENCE: ${{ needs.resolve.outputs.private_audience }}
+          REMOTE_GH_TOKEN: ${{ secrets.OIDC_TESTS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_SHA: ${{ needs.resolve.outputs.head_sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          for wf in action-token-private-allow.yml action-token-private-deny.yml; do
-            gh workflow run "$wf" -R "$OIDC_TESTS_REPO" --ref main \
-              -f token-endpoint="$TOKEN_ENDPOINT" \
-              -f audience="$AUDIENCE"
-          done
-          sleep 5
-          allow_id=$(gh run list -R "$OIDC_TESTS_REPO" --workflow action-token-private-allow.yml --limit 5 \
-            --json databaseId,event,createdAt --jq '[.[]|select(.event=="workflow_dispatch")][0].databaseId')
-          deny_id=$(gh run list -R "$OIDC_TESTS_REPO" --workflow action-token-private-deny.yml --limit 5 \
-            --json databaseId,event,createdAt --jq '[.[]|select(.event=="workflow_dispatch")][0].databaseId')
-          echo "allow_id=$allow_id" >> "$GITHUB_OUTPUT"
-          echo "deny_id=$deny_id" >> "$GITHUB_OUTPUT"
-
-      - name: Wait for private allow
-        env:
-          GH_TOKEN: ${{ secrets.OIDC_TESTS_TOKEN }}
-          RUN_ID: ${{ steps.dispatch.outputs.allow_id }}
-        run: |
-          set -euo pipefail
-          gh run watch "$RUN_ID" -R "$OIDC_TESTS_REPO" --exit-status
-          [ "$(gh run view "$RUN_ID" -R "$OIDC_TESTS_REPO" --json conclusion --jq .conclusion)" = success ]
-
-      - name: Wait for private deny
-        env:
-          GH_TOKEN: ${{ secrets.OIDC_TESTS_TOKEN }}
-          RUN_ID: ${{ steps.dispatch.outputs.deny_id }}
-        run: |
-          set -euo pipefail
-          gh run watch "$RUN_ID" -R "$OIDC_TESTS_REPO" --exit-status
-          [ "$(gh run view "$RUN_ID" -R "$OIDC_TESTS_REPO" --json conclusion --jq .conclusion)" = success ]
-
-      - name: Summary
-        if: always()
-        env:
-          ALLOW_ID: ${{ steps.dispatch.outputs.allow_id }}
-          DENY_ID: ${{ steps.dispatch.outputs.deny_id }}
-          ENDPOINT: ${{ needs.resolve.outputs.private_endpoint }}
-        run: |
-          {
-            echo "### Private contents"
-            echo "- endpoint: \`$ENDPOINT\`"
-            echo "- allow: https://github.com/$OIDC_TESTS_REPO/actions/runs/${ALLOW_ID:-unknown}"
-            echo "- deny: https://github.com/$OIDC_TESTS_REPO/actions/runs/${DENY_ID:-unknown}"
-          } >> "$GITHUB_STEP_SUMMARY"
+          chmod +x scripts/mirror-remote-run.sh
+          scripts/mirror-remote-run.sh \
+            --repo "$OIDC_TESTS_REPO" \
+            --workflow "${{ matrix.workflow }}" \
+            --ref main \
+            --sha "${{ needs.resolve.outputs.head_sha }}" \
+            --name-prefix "oidc / ${{ matrix.id }}" \
+            --input "token-endpoint=${{ needs.resolve.outputs.token_endpoint }}" \
+            --input "audience=${{ needs.resolve.outputs.audience }}" \
+            --poll-seconds 5
