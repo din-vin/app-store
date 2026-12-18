@@ -1,0 +1,71 @@
+name: Replace sensitive words
+description: Replace each sensitive word with the replacement on the same line. Words come from a secret. Replacements come from a variable. Neither list is printed.
+author: din-vin
+
+branding:
+  icon: replace
+  color: gray-dark
+
+inputs:
+  words:
+    description: Newline-separated sensitive words.
+    required: true
+  replacements:
+    description: Newline-separated replacements, one per word, in the same order.
+    required: true
+
+outputs:
+  count:
+    description: Number of files changed.
+    value: ${{ steps.replace.outputs.count }}
+
+runs:
+  using: composite
+  steps:
+    - id: replace
+      shell: bash
+      env:
+        INPUT_WORDS: ${{ inputs.words }}
+        INPUT_REPLACEMENTS: ${{ inputs.replacements }}
+      run: |
+        set -euo pipefail
+        python3 - "$GITHUB_WORKSPACE" <<'PY'
+        import os, sys
+
+        root = sys.argv[1]
+        words = [line.strip() for line in os.environ.get("INPUT_WORDS", "").splitlines() if line.strip()]
+        replacements = [line.strip() for line in os.environ.get("INPUT_REPLACEMENTS", "").splitlines() if line.strip()]
+        if not words:
+            raise SystemExit("words list is empty")
+        if len(words) != len(replacements):
+            raise SystemExit(f"words ({len(words)}) and replacements ({len(replacements)}) must be the same length")
+        for word in words:
+            if len(word) < 2:
+                raise SystemExit("each word must be at least 2 characters")
+            print(f"::add-mask::{word}")
+        pairs = sorted(zip(words, replacements), key=lambda item: len(item[0]), reverse=True)
+        changed = 0
+        for folder, dirs, files in os.walk(root):
+            dirs[:] = [name for name in dirs if name not in (".git", "node_modules")]
+            for name in files:
+                path = os.path.join(folder, name)
+                if not name.endswith((".txt", ".json", ".jsonl", ".yml", ".yaml", ".md", ".log")):
+                    continue
+                if os.path.getsize(path) > 8_000_000:
+                    continue
+                try:
+                    text = open(path, errors="replace").read()
+                except OSError:
+                    continue
+                updated = text
+                for word, replacement in pairs:
+                    updated = updated.replace(word, replacement)
+                if updated != text:
+                    open(path, "w").write(updated)
+                    changed += 1
+        output = os.environ.get("GITHUB_OUTPUT")
+        if output:
+            with open(output, "a") as handle:
+                handle.write(f"count={changed}\n")
+        print(f"files {changed}")
+        PY

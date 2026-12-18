@@ -1,0 +1,48 @@
+name: Push rewritten branch
+description: After a history rewrite, confirm the secret bytes are gone and push that one branch with force-with-lease.
+author: din-vin
+
+branding:
+  icon: upload
+  color: gray-dark
+
+inputs:
+  secret-file:
+    description: Mode 0600 file of null-separated secret bytes. Deleted after a clean push.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        INPUT_SECRET_FILE: ${{ inputs.secret-file }}
+      run: |
+        set -euo pipefail
+        [[ -s "$INPUT_SECRET_FILE" ]] || exit 0
+        python3 - "$GITHUB_WORKSPACE" "$INPUT_SECRET_FILE" <<'PY'
+        import os, subprocess, sys
+
+        root, secret_path = sys.argv[1:]
+        needles = [item for item in open(secret_path, "rb").read().split(b"\0") if len(item) >= 8]
+        commits = subprocess.check_output(["git", "rev-list", "HEAD"], cwd=root, text=True).split()
+        left = 0
+        for commit in commits:
+            listed = subprocess.check_output(["git", "ls-tree", "-r", "-z", commit], cwd=root)
+            for record in listed.split(b"\0"):
+                if not record:
+                    continue
+                meta, _file_path = record.split(b"\t", 1)
+                oid = meta.split()[2]
+                blob = subprocess.check_output(["git", "cat-file", "-p", oid], cwd=root, stderr=subprocess.DEVNULL)
+                if any(needle in blob for needle in needles):
+                    left += 1
+                    break
+        print(f"commits still containing secret bytes: {left}")
+        if left:
+            raise SystemExit(1)
+        branch = subprocess.check_output(["git", "branch", "--show-current"], cwd=root, text=True).strip()
+        subprocess.check_call(["git", "push", "--force-with-lease", "origin", branch], cwd=root)
+        os.remove(secret_path)
+        print(f"pushed {branch}")
+        PY

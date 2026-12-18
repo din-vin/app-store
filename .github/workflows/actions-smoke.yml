@@ -1,6 +1,7 @@
 name: actions-smoke
 
-# Exercises local composite actions. Private-repo contents checks use gh-app-tests/repo-target.
+# Exercises local composite actions against preview + production.
+# Private-repo contents allow/deny live in gh-app-tests/oidc-tests (app installed there).
 on:
   workflow_dispatch:
   push:
@@ -16,16 +17,15 @@ permissions:
 env:
   PREVIEW_TOKEN_ENDPOINT: https://github-app-store-preview.vercel.app/api/token
   PREVIEW_AUDIENCE: https://github-app-store-preview.vercel.app
-  # Production alias redirects here from github-app-manager.vercel.app
-  PROD_TOKEN_ENDPOINT: https://github-app-store.vercel.app/api/token
-  PROD_AUDIENCE: https://github-app-store.vercel.app
+  # Prod APP_BASE_URL; /api/token may 307 to github-app-store (actions follow redirects).
+  PROD_TOKEN_ENDPOINT: https://github-app-manager.vercel.app/api/token
+  PROD_AUDIENCE: https://github-app-manager.vercel.app
   META_APP_ID: "6220512"
-  PRIVATE_APP_ID: "6286622"
   PRIVATE_REPO: gh-app-tests/repo-target
 
 jobs:
   preview_metadata:
-    name: preview — metadata (actions/token + cli)
+    name: preview — metadata + private deny
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -70,32 +70,8 @@ jobs:
             set -euo pipefail
             gh api "repos/$GITHUB_REPOSITORY" --jq .full_name
 
-  preview_private_contents:
-    name: preview — private contents allow (actions/token)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Exchange via actions/token (contents on private target)
-        id: tok
-        uses: ./actions/token
-        with:
-          app-id: ${{ env.PRIVATE_APP_ID }}
-          token-endpoint: ${{ env.PREVIEW_TOKEN_ENDPOINT }}
-          audience: ${{ env.PREVIEW_AUDIENCE }}
-          protection-bypass: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
-      - name: Allow private README read
-        env:
-          GH_TOKEN: ${{ steps.tok.outputs.access-token }}
-          SCOPE: ${{ steps.tok.outputs.scope }}
-          PRIVATE_REPO: ${{ env.PRIVATE_REPO }}
-        run: |
-          set -euo pipefail
-          echo "scope=$SCOPE"
-          echo "$SCOPE" | grep -q 'contents:read'
-          gh api "repos/$PRIVATE_REPO/contents/README.md" --jq .name
-
   prod_metadata:
-    name: production — metadata (actions/token)
+    name: production — metadata + private deny
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

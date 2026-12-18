@@ -1,0 +1,115 @@
+name: Strip secrets from history
+description: Replace secret bytes from a mode 0600 file with nothing, using git filter-branch --index-filter. Keeps the same commits. Folds findings into the tip.
+author: din-vin
+
+branding:
+  icon: shield
+  color: gray-dark
+
+inputs:
+  secret-file:
+    description: Mode 0600 file of null-separated secret bytes from the scan action.
+    required: true
+  findings-file:
+    description: Findings jsonl to amend onto the tip. The file must not contain the secret bytes.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        INPUT_SECRET_FILE: ${{ inputs.secret-file }}
+        INPUT_FINDINGS_FILE: ${{ inputs.findings-file }}
+      run: |
+        set -euo pipefail
+        [[ -s "$INPUT_SECRET_FILE" ]] || exit 0
+        python3 - "$GITHUB_WORKSPACE" "$INPUT_SECRET_FILE" "$INPUT_FINDINGS_FILE" <<'PY'
+        import os, subprocess, sys
+
+        root, secret_path, findings_path = sys.argv[1:]
+        scratch = os.environ.get("RUNNER_TEMP") or os.path.join(root, ".git")
+        strip_path = os.path.join(scratch, "strip-indexed.py")
+        with open(strip_path, "w") as handle:
+            handle.write(
+                "#!/usr/bin/env python3\n"
+                "import os, subprocess\n"
+                "path = os.environ.get('SECRET_FILE', '')\n"
+                "needles = [item for item in open(path, 'rb').read().split(b'\\0') if len(item) >= 8]\n"
+                "if not needles:\n"
+                "    raise SystemExit('SECRET_FILE has no values')\n"
+                "listed = subprocess.check_output(['git', 'ls-files', '-s', '-z'])\n"
+                "for record in listed.split(b'\\0'):\n"
+                "    if not record:\n"
+                "        continue\n"
+                "    meta, file_path = record.split(b'\\t', 1)\n"
+                "    mode, oid, _stage = meta.decode().split()\n"
+                "    if mode == '160000':\n"
+                "        continue\n"
+                "    try:\n"
+                "        blob = subprocess.check_output(['git', 'cat-file', '-p', oid], stderr=subprocess.DEVNULL)\n"
+                "    except subprocess.CalledProcessError:\n"
+                "        continue\n"
+                "    updated = blob\n"
+                "    for needle in needles:\n"
+                "        if needle in updated:\n"
+                "            updated = updated.replace(needle, b'')\n"
+                "    if updated == blob:\n"
+                "        continue\n"
+                "    new_oid = subprocess.check_output(['git', 'hash-object', '-w', '--stdin'], input=updated).decode().strip()\n"
+                "    subprocess.check_call(['git', 'update-index', '--cacheinfo', f'{mode},{new_oid},{file_path.decode()}'])\n"
+            )
+        os.chmod(strip_path, 0o700)
+        env = os.environ.copy()
+        env["FILTER_BRANCH_SQUELCH_WARNING"] = "1"
+        env["SECRET_FILE"] = secret_path
+        branch = subprocess.check_output(["git", "branch", "--show-current"], cwd=root, text=True).strip()
+        subprocess.check_call(
+            [
+                "git", "filter-branch", "-f",
+                "--index-filter", f"python3 {strip_path}",
+                "--env-filter", 'export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"; export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"; export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"',
+                branch,
+            ],
+            cwd=root,
+            env=env,
+        )
+        needles = [item for item in open(secret_path, "rb").read().split(b"\0") if len(item) >= 8]
+        commits = subprocess.check_output(["git", "rev-list", "HEAD"], cwd=root, text=True).split()
+        left = 0
+        for commit in commits:
+            listed = subprocess.check_output(["git", "ls-tree", "-r", "-z", commit], cwd=root)
+            for record in listed.split(b"\0"):
+                if not record:
+                    continue
+                meta, _file_path = record.split(b"\t", 1)
+                oid = meta.split()[2]
+                blob = subprocess.check_output(["git", "cat-file", "-p", oid], cwd=root, stderr=subprocess.DEVNULL)
+                if any(needle in blob for needle in needles):
+                    left += 1
+                    break
+        print(f"commits still containing secret bytes: {left}")
+        if left:
+            raise SystemExit(1)
+        os.makedirs(os.path.join(root, "findings"), exist_ok=True)
+        with open(os.path.join(root, "findings", "secrets.jsonl"), "w") as out, open(findings_path) as src:
+            out.write(src.read())
+        subprocess.check_call(["git", "add", "findings/secrets.jsonl"], cwd=root)
+        if subprocess.call(["git", "diff", "--cached", "--quiet"], cwd=root) != 0:
+            tip = subprocess.check_output(["git", "log", "-1", "--format=%an%x00%ae%x00%aD"], cwd=root, text=True).split("\0")
+            amend = env.copy()
+            amend["GIT_AUTHOR_NAME"] = tip[0]
+            amend["GIT_AUTHOR_EMAIL"] = tip[1]
+            amend["GIT_AUTHOR_DATE"] = tip[2]
+            amend["GIT_COMMITTER_NAME"] = tip[0]
+            amend["GIT_COMMITTER_EMAIL"] = tip[1]
+            amend["GIT_COMMITTER_DATE"] = tip[2]
+            subprocess.check_call(["git", "commit", "--amend", "--no-edit"], cwd=root, env=amend)
+        original = subprocess.check_output(["git", "for-each-ref", "--format=delete %(refname)", "refs/original"], cwd=root, text=True)
+        if original.strip():
+            subprocess.run(["git", "update-ref", "--stdin"], input=original, text=True, cwd=root, check=True)
+        subprocess.check_call(["git", "reflog", "expire", "--expire=now", "--all"], cwd=root)
+        subprocess.check_call(["git", "gc", "--prune=now"], cwd=root)
+        os.remove(strip_path)
+        print(f"rewritten {branch}")
+        PY

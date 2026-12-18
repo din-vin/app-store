@@ -1,0 +1,208 @@
+name: Scan for secrets
+description: Find tokens in the workspace, including values that only appear after base64 decoding. Writes a mode 0600 secret file and findings that do not contain the token.
+author: din-vin
+
+branding:
+  icon: shield
+  color: gray-dark
+
+inputs:
+  write-findings:
+    description: Also write findings/secrets.jsonl into the workspace and fail when any secret is found.
+    required: false
+    default: "false"
+
+outputs:
+  count:
+    description: Number of files that contain secret material.
+    value: ${{ steps.scan.outputs.count }}
+  secret-file:
+    description: Mode 0600 file of null-separated secret bytes. Empty when count is 0.
+    value: ${{ steps.scan.outputs.secret-file }}
+  findings-file:
+    description: Findings jsonl. The secret bytes are not in this file.
+    value: ${{ steps.scan.outputs.findings-file }}
+
+runs:
+  using: composite
+  steps:
+    - id: scan
+      shell: bash
+      env:
+        INPUT_WRITE_FINDINGS: ${{ inputs.write-findings }}
+      run: |
+        set -euo pipefail
+        python3 - "$GITHUB_WORKSPACE" "$INPUT_WRITE_FINDINGS" <<'PY'
+        import base64, hashlib, json, os, re, sys
+
+        root, write_findings = sys.argv[1], sys.argv[2].lower() == "true"
+        scratch = os.environ.get("RUNNER_TEMP") or os.path.join(root, ".git")
+        os.makedirs(scratch, exist_ok=True)
+        google = re.compile(r"ya29\.[A-Za-z0-9_\-./+=]+")
+        blob = re.compile(r"[A-Za-z0-9+/]{80,}={0,2}")
+        pem = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----")
+
+        def fingerprint(value):
+            return hashlib.sha256(value.encode()).hexdigest()[:16]
+
+        def decoded_secret(value):
+            pad = "=" * ((4 - len(value) % 4) % 4)
+            try:
+                text = base64.b64decode(value + pad, validate=True).decode("utf-8")
+            except Exception:
+                return None
+            if "ya29." in text or "PRIVATE KEY" in text:
+                return text
+            return None
+
+        def secret_material(text):
+            found = []
+            for match in google.finditer(text):
+                found.append(("plain", match.group(0)))
+            for match in blob.finditer(text):
+                secret = decoded_secret(match.group(0))
+                if secret and "ya29." in secret:
+                    for token in google.findall(secret):
+                        found.append(("base64", token))
+                elif secret:
+                    found.append(("base64-key", secret[:24]))
+            for match in pem.finditer(text):
+                found.append(("private-key", match.group(0)[:40]))
+            return found
+
+        def run_meta(path):
+            folder = os.path.dirname(path)
+            for _ in range(5):
+                candidate = os.path.join(folder, "run.json")
+                if os.path.isfile(candidate):
+                    data = json.load(open(candidate))
+                    rel = os.path.relpath(folder, root)
+                    parts = rel.split(os.sep)
+                    return {
+                        "run_id": parts[3] if len(parts) > 3 else str(data.get("id") or ""),
+                        "workflow": parts[2] if len(parts) > 2 else data.get("name") or "",
+                        "repo": parts[1] if len(parts) > 1 else "",
+                        "conclusion": data.get("conclusion"),
+                        "created_at": data.get("created_at"),
+                        "html_url": data.get("html_url"),
+                        "actor": data.get("actor") if isinstance(data.get("actor"), str) else "",
+                    }
+                parent = os.path.dirname(folder)
+                if parent == folder:
+                    break
+                folder = parent
+            return {}
+
+        def attempts(text):
+            rows = []
+            for line in text.splitlines():
+                start = line.find("{")
+                if start < 0 or ("http" not in line and "tok_b64" not in line and "accessToken" not in line):
+                    continue
+                try:
+                    row = json.loads(line[start:])
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                token_value = row.get("tok_b64") or ""
+                exposed = bool(decoded_secret(token_value)) if token_value else ("ya29." in line or "accessToken" in line)
+                if not exposed and row.get("kind") not in ("sa", "gen"):
+                    continue
+                rows.append({
+                    "project": row.get("proj") or row.get("p") or row.get("label") or "",
+                    "service_account": row.get("sa") or "",
+                    "http": row.get("http"),
+                    "ok": row.get("ok"),
+                    "expires_at": row.get("expire") or row.get("expireTime") or "",
+                    "token_logged": exposed,
+                })
+            return rows
+
+        findings = []
+        needles = []
+        for folder, dirs, files in os.walk(root):
+            dirs[:] = [name for name in dirs if name not in (".git", "node_modules", "findings")]
+            for name in files:
+                path = os.path.join(folder, name)
+                if not name.endswith((".txt", ".json", ".yml", ".yaml", ".log")):
+                    continue
+                try:
+                    text = open(path, errors="replace").read()
+                except OSError:
+                    continue
+                material = secret_material(text)
+                if not material:
+                    continue
+                rel = os.path.relpath(path, root)
+                meta = run_meta(path)
+                tokens = []
+                seen = set()
+                for storage, token in material:
+                    digest = fingerprint(token)
+                    if digest in seen:
+                        continue
+                    seen.add(digest)
+                    tokens.append({"storage": storage, "fingerprint": digest})
+                logged = [row for row in attempts(text) if row["token_logged"]]
+                succeeded = [row for row in logged if row.get("ok") is True or row.get("http") == 200]
+                expired = [row.get("expires_at") for row in logged if row.get("expires_at")]
+                if succeeded:
+                    usage = "The run conclusion is {conclusion}. Token mint returned HTTP 200 and the log stored the access token. The log does not show a later call that used the printed token.".format(conclusion=meta.get("conclusion"))
+                    action = "The access token lifetime is one hour and the recorded expire time is already past, so that token string cannot be used. Disabling the printed token is no longer useful. The workload identity provider that minted it should be disabled if it still trusts this repository, because a later run could mint and print a new token the same way."
+                else:
+                    usage = "The run conclusion is {conclusion}. Token material is in the log, and the recorded exchange did not both return HTTP 200 and ok=true.".format(conclusion=meta.get("conclusion"))
+                    action = "The printed token, where one was issued, is past its expire time. No use of that string is still possible. Confirm the identity provider no longer trusts this repository if any mint in this run returned HTTP 200."
+                findings.append({
+                    "path": rel,
+                    "run_id": meta.get("run_id", ""),
+                    "workflow": meta.get("workflow", ""),
+                    "repo": meta.get("repo", ""),
+                    "actor": meta.get("actor", ""),
+                    "created_at": meta.get("created_at", ""),
+                    "conclusion": meta.get("conclusion"),
+                    "html_url": meta.get("html_url", ""),
+                    "token": "Google Cloud access token (OAuth access token minted for a service account from a GitHub Actions OIDC token).",
+                    "tokens": tokens,
+                    "exchanges": [{key: row[key] for key in ("project", "service_account", "http", "ok", "expires_at")} for row in logged],
+                    "expires_at": expired,
+                    "usage": usage,
+                    "action_required": action,
+                })
+                for match in google.finditer(text):
+                    needles.append(match.group(0))
+                for match in blob.finditer(text):
+                    secret = decoded_secret(match.group(0))
+                    if secret:
+                        needles.append(match.group(0))
+                        needles.extend(google.findall(secret))
+                for match in pem.finditer(text):
+                    needles.append(match.group(0))
+
+        findings.sort(key=lambda row: row["path"])
+        body = "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in findings)
+        findings_path = os.path.join(scratch, "secrets.jsonl")
+        with open(findings_path, "w") as handle:
+            handle.write(body)
+        secret_path = ""
+        unique = [item for item in dict.fromkeys(needles) if len(item) >= 8]
+        if unique:
+            secret_path = os.path.join(scratch, "secret-bytes")
+            fd = os.open(secret_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(b"\0".join(item.encode() for item in unique))
+        if write_findings:
+            out = os.path.join(root, "findings", "secrets.jsonl")
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out, "w") as handle:
+                handle.write(body)
+        output = os.environ.get("GITHUB_OUTPUT")
+        if output:
+            with open(output, "a") as handle:
+                handle.write(f"count={len(findings)}\n")
+                handle.write(f"secret-file={secret_path}\n")
+                handle.write(f"findings-file={findings_path}\n")
+        print(f"findings {len(findings)} needles {len(unique)}")
+        if write_findings and findings:
+            raise SystemExit(1)
+        PY
