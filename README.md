@@ -292,12 +292,24 @@ Vercel already creates a **GitHub Deployment** for each deploy: environment `Pre
 
 ## Release
 
+Each same-repo pull request publishes a prerelease so the actions can be pinned before production:
+
+1. **preview tag** — `preview-pr-<number>` moves to the pull request head, and `preview-pr-<number>-<sha>` stays on that commit
+2. **preview URL** — the Preview GitHub Deployment URL is written into the prerelease notes
+3. **Sanity** — the existing Sanity run tests that preview URL; the result is written into the same notes
+4. **pinned action** — the workflow exchanges a token with `actions/token` from the preview tag
+
+```yaml
+uses: din-vin/github-token/actions/token@preview-pr-12-abc1234
+```
+
+Closing the pull request deletes that prerelease and its preview tags.
 
 GitHub Actions → **release** (workflow dispatch) on `main`:
 
 1. **preview Sanity** — runs in-repo `sanity-tests` against `github-app-store-preview.vercel.app`
-2. **tag + GitHub Release** — creates `vX.Y.Z` and moving major tag (`v1`, …) for pinning `uses: din-vin/github-token/actions/…@vX.Y.Z`
-3. **post-prod oidc smoke** — exchanges against the Production GitHub Deployment URL for that commit (app `6220512`, `metadata:read`) and asserts allow/deny
+2. **tag + GitHub Release** — creates `vX.Y.Z` and moving major tag (`v1`, …) for pinning `uses: din-vin/github-token/actions/…@vX.Y.Z`, and records the Production GitHub Deployment URL
+3. **post-prod oidc smoke** — exchanges against that Production deployment URL (app `6220512`, `metadata:read`) and asserts allow/deny
 
 Preview deploys need `VERCEL_AUTOMATION_BYPASS_SECRET` for protected Preview URLs.
 

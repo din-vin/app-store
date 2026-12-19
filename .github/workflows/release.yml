@@ -73,7 +73,7 @@ jobs:
           set -euo pipefail
           explicit="${INPUT_VERSION:-}"
           bump="${INPUT_BUMP:-patch}"
-          latest=$(git tag -l 'v*.*.*' --sort=-v:refname | head -1 || true)
+          latest=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
           if [ -n "$explicit" ]; then
             ver="${explicit#v}"
             if ! [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -130,10 +130,50 @@ jobs:
             echo ""
             echo "Pin composite actions with:"
             echo '```'
-            echo "uses: din-vin/github-token/actions/token@$TAG"
-            echo "uses: din-vin/github-token/actions/token@$major"
+            echo "uses: ${GITHUB_REPOSITORY}/actions/token@$TAG"
+            echo "uses: ${GITHUB_REPOSITORY}/actions/token@$major"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record Production deployment URL
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          deploy_url=""
+          dep_id=""
+          for i in $(seq 1 30); do
+            dep_id=$(gh api "repos/$GITHUB_REPOSITORY/deployments?sha=$SHA&environment=Production&per_page=5" \
+              --jq '.[0].id // empty')
+            if [ -n "${dep_id:-}" ]; then
+              deploy_url=$(gh api "repos/$GITHUB_REPOSITORY/deployments/$dep_id/statuses" --jq '
+                map(select(.state == "success" and ((.environment_url // .target_url // "") != "")))
+                | if length == 0 then empty else (.[0].environment_url // .[0].target_url // empty) end
+              ')
+              deploy_url="${deploy_url%/}"
+              echo "attempt=$i deployment=$dep_id url=${deploy_url:-?}"
+              [ -n "$deploy_url" ] && break
+            else
+              echo "attempt=$i no Production deployment yet"
+            fi
+            sleep 10
+          done
+          host="${deploy_url#https://}"
+          host="${host%%/*}"
+          if [ -z "$deploy_url" ] || [[ "$deploy_url" != https://* ]] || [[ "$host" != *.vercel.app ]]; then
+            echo "::error::No Production deployment URL for $SHA"
+            exit 1
+          fi
+          body=$(gh release view "$TAG" --json body --jq .body)
+          {
+            printf '%s\n\n' "$body"
+            echo "## Production"
+            echo ""
+            echo "Deployment: $deploy_url"
+          } > release-notes.md
+          gh release edit "$TAG" --notes-file release-notes.md
 
   post_prod_smoke:
     name: post-prod oidc smoke
