@@ -2,8 +2,8 @@ name: Sanity
 
 # OIDC scenario suite (fixtures in gh-app-tests) + composite actions/token|cli.
 #
-# Vercel Deployment Check: project check "Sanity" (GitHub status context / job name).
-#
+# Vercel Deployment Checks should use GitHub check-run names from this workflow
+# (listed via the GitHub repo API after push). Do not publish a raw commit status.
 # Triggers (no secret-bearing deployment_status — finding app-store/8):
 # - pull_request — GitHub withholds repo secrets on fork PRs; we poll the Preview URL.
 # - repository_dispatch (vercel.deployment.*) — once this file is on main; workflow +
@@ -71,7 +71,6 @@ permissions:
   contents: read
   actions: read
   deployments: read
-  statuses: write
   pull-requests: read
 
 env:
@@ -428,35 +427,15 @@ jobs:
     if: always() && needs.resolve.result == 'success'
     runs-on: ubuntu-latest
     steps:
-      - name: Vercel repository_dispatch status helper
-        if: github.event_name == 'repository_dispatch' && needs.resolve.outputs.trusted == 'true'
-        uses: vercel/repository-dispatch/actions/status@v1
-        with:
-          name: Sanity
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Publish Sanity commit status
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ needs.resolve.outputs.status_sha }}
-          TRUSTED: ${{ needs.resolve.outputs.trusted }}
-          SUMMARY: ${{ needs.summary.result }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          if [ "$TRUSTED" != true ]; then
-            state=success
-            desc='Skipped for untrusted/fork preview (no OIDC credentials)'
-          elif [ "$SUMMARY" = success ]; then
-            state=success
-            desc='OIDC sanity passed'
-          else
-            state=failure
-            desc="OIDC sanity $SUMMARY"
-          fi
-          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
-            -f state="$state" -f context='Sanity' -f description="$desc" -f target_url="$RUN_URL"
-
       - name: Require summary success
         if: needs.resolve.outputs.trusted == 'true' && needs.summary.result != 'success'
         run: exit 1
+      - name: Result
+        env:
+          TRUSTED: ${{ needs.resolve.outputs.trusted }}
+        run: |
+          if [ "$TRUSTED" != true ]; then
+            echo "Skipped for untrusted/fork preview (no OIDC credentials)"
+          else
+            echo "OIDC sanity passed"
+          fi
