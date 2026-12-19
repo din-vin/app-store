@@ -1,7 +1,8 @@
 name: release
 
-# Gates a GitHub Release (for pinning composite actions) on the in-repo oidc-suite
-# against preview, then runs a post-prod smoke against the production token URL.
+# Gates a GitHub Release (for pinning composite actions) on the in-repo Sanity
+# suite (sanity-tests) against preview, then runs a post-prod smoke against the
+# production token URL.
 on:
   workflow_dispatch:
     inputs:
@@ -15,7 +16,7 @@ on:
         required: false
         type: string
       skip_preview_suite:
-        description: Skip preview oidc-suite gate
+        description: Skip preview Sanity (sanity-tests) gate
         type: boolean
         default: false
       skip_post_prod:
@@ -39,18 +40,18 @@ env:
   EXPECTED_SCOPE: "metadata:read"
 
 jobs:
-  preview_oidc_suite:
-    name: preview oidc-suite
+  preview_sanity:
+    name: preview Sanity
     if: ${{ inputs.skip_preview_suite != true && inputs.skip_preview_suite != 'true' }}
-    uses: ./.github/workflows/oidc-suite.yml
+    uses: ./.github/workflows/sanity-tests.yml
     with:
       target: preview
     secrets: inherit
 
   release:
     name: tag and GitHub Release
-    needs: [preview_oidc_suite]
-    if: always() && (needs.preview_oidc_suite.result == 'success' || needs.preview_oidc_suite.result == 'skipped')
+    needs: [preview_sanity]
+    if: always() && (needs.preview_sanity.result == 'success' || needs.preview_sanity.result == 'skipped')
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}

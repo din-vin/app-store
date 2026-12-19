@@ -278,7 +278,7 @@ console.log(`Created ${issue.html_url}`)
 
 ## CI smoke URLs
 
-OIDC **scenarios run in this repo** (`oidc-suite` + `scenario-*`). `gh-app-tests` only provides fixture repos:
+OIDC **scenarios run in this repo** (`Sanity` / `sanity-tests` + `scenario-*`). `gh-app-tests` only provides fixture repos:
 
 | Fixture | Role |
 | --- | --- |
@@ -286,7 +286,7 @@ OIDC **scenarios run in this repo** (`oidc-suite` + `scenario-*`). `gh-app-tests
 | `gh-app-tests/restricted-repo` | cross-repo deny / allow |
 | `gh-app-tests/public-repo` | public contrast |
 
-`oidc-suite` on PRs waits for the Vercel Preview deploy URL, then runs the same scenario jobs as before (`scenario-happy_path`, …) with `report.json` / JUnit summary.
+`Sanity` (`sanity-tests.yml`) on PRs waits for the Vercel Preview deploy URL, then runs the scenario jobs (`scenario-happy_path`, …) with `report.json` / JUnit summary.
 
 `actions-smoke` exercises local `./actions/token` + `./actions/cli` (metadata deny + private contents allow) against the resolved endpoint matrix.
 
@@ -295,7 +295,7 @@ OIDC **scenarios run in this repo** (`oidc-suite` + `scenario-*`). `gh-app-tests
 
 GitHub Actions → **release** (workflow dispatch) on `main`:
 
-1. **preview oidc-suite** — runs the in-repo `oidc-suite` against `github-app-store-preview.vercel.app`
+1. **preview Sanity** — runs in-repo `sanity-tests` against `github-app-store-preview.vercel.app`
 2. **tag + GitHub Release** — creates `vX.Y.Z` and moving major tag (`v1`, …) for pinning `uses: din-vin/github-token/actions/…@vX.Y.Z`
 3. **post-prod oidc smoke** — exchanges against production `https://github-app-manager.vercel.app` (app `6220512`, `metadata:read`) and asserts allow/deny
 

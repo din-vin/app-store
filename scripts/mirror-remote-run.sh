@@ -217,7 +217,9 @@ publish_suite_report() {
   local dir
   dir=$(mktemp -d)
   # Best-effort: pull suite report artifact for the same table oidc-tests shows
-  if remote_gh run download "$RUN_ID" -R "$REMOTE_REPO" -D "$dir" -n "oidc-suite-report-custom" 2>/dev/null \
+  if remote_gh run download "$RUN_ID" -R "$REMOTE_REPO" -D "$dir" -n "sanity-tests-report-custom" 2>/dev/null \
+    || remote_gh run download "$RUN_ID" -R "$REMOTE_REPO" -D "$dir" -n "sanity-tests-report-preview" 2>/dev/null \
+    || remote_gh run download "$RUN_ID" -R "$REMOTE_REPO" -D "$dir" -n "oidc-suite-report-custom" 2>/dev/null \
     || remote_gh run download "$RUN_ID" -R "$REMOTE_REPO" -D "$dir" -n "oidc-suite-report-preview" 2>/dev/null \
     || remote_gh run download "$RUN_ID" -R "$REMOTE_REPO" -D "$dir" 2>/dev/null; then
     local report
@@ -238,7 +240,7 @@ publish_suite_report() {
       if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
         printf '%s\n' "$md" >> "$GITHUB_STEP_SUMMARY"
       fi
-      upsert_check "remote:$REMOTE_REPO:$RUN_ID:suite-report" "oidc-suite" completed \
+      upsert_check "remote:$REMOTE_REPO:$RUN_ID:suite-report" "Sanity" completed \
         "$(jq -r 'if .status=="passed" then "success" else "failure" end' "$report")" \
         "$REMOTE_URL" "$md"
       echo "$md"

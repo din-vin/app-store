@@ -1,6 +1,7 @@
-name: oidc-suite
+name: Sanity
 
-# Local scenario suite (fixtures in gh-app-tests). Same jobs/names as the old oidc-tests suite.
+# Check group title: Sanity (workflow file: sanity-tests.yml).
+# OIDC scenario suite (fixtures in gh-app-tests). Same jobs as the old oidc-suite / oidc-tests.
 on:
   workflow_dispatch:
     inputs:
@@ -37,7 +38,7 @@ on:
   pull_request:
   push:
     paths:
-      - '.github/workflows/oidc-suite.yml'
+      - '.github/workflows/sanity-tests.yml'
       - '.github/workflows/scenario-*.yml'
       - '.github/actions/oidc-scenario/**'
       - 'scripts/oidc-report.mjs'
@@ -211,7 +212,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: oidc-suite-report-${{ needs.resolve.outputs.target }}
+          name: sanity-tests-report-${{ needs.resolve.outputs.target }}
           path: |
             test-results/report.json
             test-results/junit.xml

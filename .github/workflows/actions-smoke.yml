@@ -1,7 +1,7 @@
 name: actions-smoke
 
 # Composite-action smoke against resolved endpoint(s).
-# Full OIDC scenarios live in oidc-suite.yml (same repo; fixtures in gh-app-tests).
+# Full OIDC scenarios live in sanity-tests.yml (check group: Sanity; fixtures in gh-app-tests).
 on:
   workflow_dispatch:
     inputs:
