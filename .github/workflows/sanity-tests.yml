@@ -2,18 +2,20 @@ name: Sanity
 
 # OIDC scenario suite (fixtures in gh-app-tests) + composite actions/token|cli.
 #
-# Vercel Deployment Check: registered on the app-store project as GitHub check "Sanity".
-# Triggered by Vercel repository_dispatch (not pull_request). Reports a single commit
-# status named "Sanity" for Vercel to gate Preview/Production deployments.
+# Vercel Deployment Check: project check "Sanity" (GitHub externalCheckName).
 #
-# Note: repository_dispatch workflows load from the default branch. Merge this file to
-# main for deploy-triggered runs; workflow_dispatch / workflow_call still work from any ref.
+# Triggers:
+# - deployment_status — runs from the *deployed commit's* workflow (works on PR branches
+#   before merge). Vercel Preview success → hit that environment_url.
+# - repository_dispatch (vercel.deployment.*) — Vercel-recommended path once this file
+#   exists on the default branch; reports status via vercel/repository-dispatch.
+#
+# Fork safety: secret-bearing jobs only run for non-fork commits (finding app-store/8).
 on:
+  deployment_status:
   repository_dispatch:
     types:
-      # After build, before production alias (Deployment Checks window).
       - vercel.deployment.ready
-      # Preview (and auto-promoted prod) finished.
       - vercel.deployment.success
   workflow_dispatch:
     inputs:
@@ -59,7 +61,7 @@ on:
       - 'scenarios/**'
 
 concurrency:
-  group: sanity-${{ github.event.client_payload.git.sha || github.sha }}
+  group: sanity-${{ github.event.client_payload.git.sha || github.event.deployment.sha || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -68,6 +70,7 @@ permissions:
   actions: read
   deployments: read
   statuses: write
+  pull-requests: read
 
 env:
   APP_ID: "6286622"
@@ -75,13 +78,20 @@ env:
   PREVIEW_AUDIENCE: https://github-app-store-preview.vercel.app
   PROD_TOKEN_ENDPOINT: https://github-app-manager.vercel.app/api/token
   PROD_AUDIENCE: https://github-app-manager.vercel.app
-  VERCEL_PROJECT_NAME: app-store
 
 jobs:
   resolve:
     if: |
-      github.event_name != 'repository_dispatch' ||
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'workflow_call' ||
+      github.event_name == 'push' ||
       (
+        github.event_name == 'deployment_status' &&
+        github.event.deployment_status.state == 'success' &&
+        github.event.deployment.environment == 'Preview'
+      ) ||
+      (
+        github.event_name == 'repository_dispatch' &&
         github.event.client_payload.project.name == 'app-store' &&
         (
           github.event.action == 'vercel.deployment.ready' ||
@@ -95,28 +105,61 @@ jobs:
       audience: ${{ steps.out.outputs.audience }}
       target: ${{ steps.out.outputs.target }}
       deploy_url: ${{ steps.out.outputs.deploy_url }}
+      checkout_ref: ${{ steps.out.outputs.checkout_ref }}
+      trusted: ${{ steps.trust.outputs.trusted }}
     steps:
+      - id: trust
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.event.client_payload.git.sha || github.event.deployment.sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Manual / release / main push: trusted. Deploy events: deny fork-head SHAs.
+          if [ "$EVENT" = workflow_dispatch ] || [ "$EVENT" = workflow_call ] || [ "$EVENT" = push ]; then
+            echo "trusted=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          fork=$(gh api "repos/$GITHUB_REPOSITORY/commits/${SHA}/pulls" \
+            -H "Accept: application/vnd.github.groot-preview+json" \
+            --jq 'map(select(.head.repo.fork == true)) | length > 0')
+          if [ "$fork" = true ]; then
+            echo "::warning::Skipping secret-bearing Sanity for fork commit $SHA"
+            echo "trusted=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "trusted=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - id: out
         env:
           EVENT: ${{ github.event_name }}
           INPUT_TARGET: ${{ inputs.target || 'preview' }}
           INPUT_ENDPOINT: ${{ inputs.token-endpoint || '' }}
           INPUT_AUDIENCE: ${{ inputs.audience || '' }}
+          DEPLOY_SHA: ${{ github.event.deployment.sha || '' }}
+          DEPLOY_URL: ${{ github.event.deployment_status.environment_url || github.event.deployment_status.target_url || '' }}
+          DEPLOY_ENV: ${{ github.event.deployment.environment || '' }}
           RD_URL: ${{ github.event.client_payload.url || '' }}
           RD_ENV: ${{ github.event.client_payload.environment || '' }}
           RD_SHA: ${{ github.event.client_payload.git.sha || '' }}
-          RD_PROJECT: ${{ github.event.client_payload.project.name || '' }}
-          RD_ACTION: ${{ github.event.action || '' }}
         run: |
           set -euo pipefail
           target="${INPUT_TARGET:-preview}"
           endpoint="${INPUT_ENDPOINT:-}"
           audience="${INPUT_AUDIENCE:-}"
           deploy_url=""
+          checkout_ref="${GITHUB_SHA}"
           echo "app_id=$APP_ID" >> "$GITHUB_OUTPUT"
 
-          if [ "$EVENT" = repository_dispatch ]; then
-            echo "repository_dispatch action=$RD_ACTION project=$RD_PROJECT env=$RD_ENV url=${RD_URL:-?} sha=${RD_SHA:-?}"
+          if [ "$EVENT" = deployment_status ]; then
+            [ -n "$DEPLOY_URL" ] || { echo "::error::Preview deployment status has no environment_url"; exit 1; }
+            deploy_url="${DEPLOY_URL%/}"
+            endpoint="$deploy_url/api/token"
+            audience="${audience:-$PREVIEW_AUDIENCE}"
+            target=pr-deploy
+            checkout_ref="${DEPLOY_SHA:-$GITHUB_SHA}"
+            echo "Using GitHub Deployment URL $deploy_url"
+          elif [ "$EVENT" = repository_dispatch ]; then
             [ -n "$RD_URL" ] || { echo "::error::Vercel payload missing url"; exit 1; }
             deploy_url="${RD_URL%/}"
             endpoint="$deploy_url/api/token"
@@ -130,7 +173,8 @@ jobs:
                 target=pr-deploy
                 ;;
             esac
-            echo "Using Vercel deploy $deploy_url (target=$target)"
+            checkout_ref="${RD_SHA:-$GITHUB_SHA}"
+            echo "Using Vercel dispatch URL $deploy_url"
           elif [ -n "$endpoint" ]; then
             target=custom
             audience="${audience:-$PREVIEW_AUDIENCE}"
@@ -147,10 +191,12 @@ jobs:
             echo "token_endpoint=$endpoint"
             echo "audience=$audience"
             echo "deploy_url=$deploy_url"
+            echo "checkout_ref=$checkout_ref"
           } >> "$GITHUB_OUTPUT"
 
   happy_path:
     needs: resolve
+    if: needs.resolve.outputs.trusted == 'true'
     uses: ./.github/workflows/scenario-happy-path.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
@@ -159,6 +205,7 @@ jobs:
     secrets: inherit
   restrict_permissions:
     needs: resolve
+    if: needs.resolve.outputs.trusted == 'true'
     uses: ./.github/workflows/scenario-restrict-permissions.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
@@ -167,6 +214,7 @@ jobs:
     secrets: inherit
   restrict_repo:
     needs: resolve
+    if: needs.resolve.outputs.trusted == 'true'
     uses: ./.github/workflows/scenario-restrict-repo.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
@@ -175,6 +223,7 @@ jobs:
     secrets: inherit
   sudo_mode:
     needs: resolve
+    if: needs.resolve.outputs.trusted == 'true'
     uses: ./.github/workflows/scenario-sudo-mode.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
@@ -183,6 +232,7 @@ jobs:
     secrets: inherit
   deny_unmatched:
     needs: resolve
+    if: needs.resolve.outputs.trusted == 'true'
     uses: ./.github/workflows/scenario-deny-unmatched.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
@@ -191,6 +241,7 @@ jobs:
     secrets: inherit
   cross_repo_allow:
     needs: resolve
+    if: needs.resolve.outputs.trusted == 'true'
     uses: ./.github/workflows/scenario-cross-repo-allow.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
@@ -199,7 +250,7 @@ jobs:
     secrets: inherit
   cleanup_issues:
     needs: [resolve, happy_path, sudo_mode]
-    if: always() && needs.resolve.result == 'success'
+    if: always() && needs.resolve.result == 'success' && needs.resolve.outputs.trusted == 'true'
     uses: ./.github/workflows/scenario-cleanup-issues.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
@@ -208,6 +259,7 @@ jobs:
     secrets: inherit
   actions_token:
     needs: resolve
+    if: needs.resolve.outputs.trusted == 'true'
     uses: ./.github/workflows/scenario-actions-token.yml
     with:
       token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
@@ -216,6 +268,7 @@ jobs:
     secrets: inherit
   actions_cli:
     needs: resolve
+    if: needs.resolve.outputs.trusted == 'true'
     uses: ./.github/workflows/scenario-actions-cli.yml
     with:
       token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
@@ -225,12 +278,12 @@ jobs:
 
   summary:
     needs: [resolve, happy_path, restrict_permissions, restrict_repo, sudo_mode, deny_unmatched, cross_repo_allow, cleanup_issues, actions_token, actions_cli]
-    if: always() && needs.resolve.result == 'success'
+    if: always() && needs.resolve.result == 'success' && needs.resolve.outputs.trusted == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.client_payload.git.sha || github.sha }}
+          ref: ${{ needs.resolve.outputs.checkout_ref }}
       - name: Download scenario results
         uses: actions/download-artifact@v8
         with:
@@ -257,23 +310,45 @@ jobs:
             test-results/junit.xml
             test-results/scenarios/
 
-  # Single status Vercel Deployment Checks select (externalCheckName: Sanity).
+  # Single check name selected in Vercel → Deployment Checks (externalCheckName: Sanity).
   Sanity:
     name: Sanity
     needs: [resolve, summary]
     if: always() && needs.resolve.result == 'success'
     runs-on: ubuntu-latest
     steps:
-      - name: Report status to Vercel Deployment Checks
-        if: github.event_name == 'repository_dispatch'
+      - name: Vercel repository_dispatch status helper
+        if: github.event_name == 'repository_dispatch' && needs.resolve.outputs.trusted == 'true'
         uses: vercel/repository-dispatch/actions/status@v1
         with:
           name: Sanity
           github_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Require summary success
-        if: needs.summary.result != 'success'
+
+      - name: Publish Sanity commit status
+        if: needs.resolve.outputs.trusted == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.resolve.outputs.checkout_ref }}
+          SUMMARY: ${{ needs.summary.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          echo "::error::Sanity suite failed (summary=${{ needs.summary.result }})"
-          exit 1
-      - name: Passed
-        run: echo "Sanity passed for ${{ needs.resolve.outputs.deploy_url || needs.resolve.outputs.target }}"
+          set -euo pipefail
+          if [ "$SUMMARY" = success ]; then state=success; desc='OIDC sanity passed'; else state=failure; desc="OIDC sanity $SUMMARY"; fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+            -f state="$state" -f context='Sanity' -f description="$desc" -f target_url="$RUN_URL"
+
+      - name: Fork skipped
+        if: needs.resolve.outputs.trusted != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.resolve.outputs.checkout_ref }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+            -f state=success -f context='Sanity' \
+            -f description='Skipped for fork preview (no repo secrets)' -f target_url="$RUN_URL"
+
+      - name: Require summary success
+        if: needs.resolve.outputs.trusted == 'true' && needs.summary.result != 'success'
+        run: exit 1
