@@ -66,4 +66,4 @@ jobs:
         with:
           name: scenario-cleanup_issues
           path: test-results/scenarios/cleanup_issues.json
-          if-no-files-found: warn
+          if-no-files-found: error

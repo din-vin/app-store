@@ -66,4 +66,4 @@ jobs:
         with:
           name: scenario-deny_unmatched
           path: test-results/scenarios/deny_unmatched.json
-          if-no-files-found: warn
+          if-no-files-found: error

@@ -421,6 +421,41 @@ jobs:
         env:
           OIDC_TARGET: ${{ needs.resolve.outputs.target }}
         run: node scripts/oidc-report.mjs test-results/scenarios test-results
+      - name: Require every scenario job
+        if: always()
+        env:
+          HAPPY_PATH: ${{ needs.happy_path.result }}
+          RESTRICT_PERMISSIONS: ${{ needs.restrict_permissions.result }}
+          RESTRICT_REPO: ${{ needs.restrict_repo.result }}
+          SUDO_MODE: ${{ needs.sudo_mode.result }}
+          DENY_UNMATCHED: ${{ needs.deny_unmatched.result }}
+          CROSS_REPO_ALLOW: ${{ needs.cross_repo_allow.result }}
+          CLEANUP_ISSUES: ${{ needs.cleanup_issues.result }}
+          ACTIONS_TOKEN: ${{ needs.actions_token.result }}
+          ACTIONS_CLI: ${{ needs.actions_cli.result }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for pair in \
+            "happy_path=$HAPPY_PATH" \
+            "restrict_permissions=$RESTRICT_PERMISSIONS" \
+            "restrict_repo=$RESTRICT_REPO" \
+            "sudo_mode=$SUDO_MODE" \
+            "deny_unmatched=$DENY_UNMATCHED" \
+            "cross_repo_allow=$CROSS_REPO_ALLOW" \
+            "cleanup_issues=$CLEANUP_ISSUES" \
+            "actions_token=$ACTIONS_TOKEN" \
+            "actions_cli=$ACTIONS_CLI"
+          do
+            name="${pair%%=*}"
+            result="${pair#*=}"
+            echo "$name=$result"
+            if [ "$result" != success ]; then
+              echo "::error::$name concluded $result"
+              failed=1
+            fi
+          done
+          exit "$failed"
       - name: Upload suite report
         if: always()
         uses: actions/upload-artifact@v7
@@ -433,7 +468,7 @@ jobs:
 
   Sanity:
     name: Sanity
-    needs: [resolve, summary]
+    needs: [resolve, summary, happy_path, restrict_permissions, restrict_repo, sudo_mode, deny_unmatched, cross_repo_allow, cleanup_issues, actions_token, actions_cli]
     if: always() && needs.resolve.result == 'success' && needs.resolve.outputs.trusted == 'true'
     runs-on: ubuntu-latest
     environment:
@@ -453,10 +488,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.resolve.outputs.status_sha }}
           SUMMARY: ${{ needs.summary.result }}
+          HAPPY_PATH: ${{ needs.happy_path.result }}
+          RESTRICT_PERMISSIONS: ${{ needs.restrict_permissions.result }}
+          RESTRICT_REPO: ${{ needs.restrict_repo.result }}
+          SUDO_MODE: ${{ needs.sudo_mode.result }}
+          DENY_UNMATCHED: ${{ needs.deny_unmatched.result }}
+          CROSS_REPO_ALLOW: ${{ needs.cross_repo_allow.result }}
+          CLEANUP_ISSUES: ${{ needs.cleanup_issues.result }}
+          ACTIONS_TOKEN: ${{ needs.actions_token.result }}
+          ACTIONS_CLI: ${{ needs.actions_cli.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          if [ "$SUMMARY" = success ]; then
+          gate=success
+          for result in "$SUMMARY" "$HAPPY_PATH" "$RESTRICT_PERMISSIONS" "$RESTRICT_REPO" "$SUDO_MODE" "$DENY_UNMATCHED" "$CROSS_REPO_ALLOW" "$CLEANUP_ISSUES" "$ACTIONS_TOKEN" "$ACTIONS_CLI"; do
+            if [ "$result" != success ]; then
+              gate=failure
+            fi
+          done
+          if [ "$gate" = success ]; then
             state=success
             desc='OIDC sanity passed'
           else
@@ -465,6 +515,7 @@ jobs:
           fi
           gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
             -f state="$state" -f context='Sanity' -f description="$desc" -f target_url="$RUN_URL"
+          echo "SANITY_GATE=$gate" >> "$GITHUB_ENV"
 
       - name: Publish GitHub Deployment status
         if: needs.resolve.outputs.deployment_id != ''
@@ -473,16 +524,15 @@ jobs:
           DEP_ID: ${{ needs.resolve.outputs.deployment_id }}
           GH_ENV: ${{ needs.resolve.outputs.gh_environment }}
           DEPLOY_URL: ${{ needs.resolve.outputs.deploy_url }}
-          SUMMARY: ${{ needs.summary.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          if [ "$SUMMARY" = success ]; then
+          if [ "${SANITY_GATE:-failure}" = success ]; then
             state=success
             desc='OIDC sanity passed'
           else
             state=failure
-            desc="OIDC sanity $SUMMARY"
+            desc="OIDC sanity ${SANITY_GATE:-failure}"
           fi
           gh api -X POST "repos/$GITHUB_REPOSITORY/deployments/$DEP_ID/statuses" \
             -f state="$state" \
@@ -493,6 +543,6 @@ jobs:
             -f description="$desc" \
             -F auto_inactive=false
 
-      - name: Require summary success
-        if: needs.summary.result != 'success'
+      - name: Require Sanity gate success
+        if: env.SANITY_GATE != 'success'
         run: exit 1

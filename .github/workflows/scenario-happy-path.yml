@@ -66,4 +66,4 @@ jobs:
         with:
           name: scenario-happy_path
           path: test-results/scenarios/happy_path.json
-          if-no-files-found: warn
+          if-no-files-found: error

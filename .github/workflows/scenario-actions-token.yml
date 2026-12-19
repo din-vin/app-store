@@ -154,4 +154,4 @@ jobs:
         with:
           name: scenario-actions_token
           path: test-results/scenarios/actions_token.json
-          if-no-files-found: warn
+          if-no-files-found: error
