@@ -31,12 +31,13 @@ def ref(workflow_file: str) -> str:
     return f"{REPO}/.github/workflows/{workflow_file}@**"
 
 
+# repository_ids = caller repos allowed to run the workflow (app-store).
+# repositories     = installation repos the issued token may access (fixtures).
 RULES = [
-    # scenario suites (6286622) — fixtures only
     {
         "job_workflow_ref": ref("scenario-happy-path.yml"),
         "repositories": ["private-repo"],
-        "repository_ids": [PRIVATE_ID],
+        "repository_ids": [CALLER_REPO_ID],
         "permissions": {"contents": "write", "issues": "write", "metadata": "read"},
         "all_permissions": False,
         "callers": "owner",
@@ -44,7 +45,7 @@ RULES = [
     {
         "job_workflow_ref": ref("scenario-cleanup-issues.yml"),
         "repositories": ["private-repo"],
-        "repository_ids": [PRIVATE_ID],
+        "repository_ids": [CALLER_REPO_ID],
         "permissions": {"contents": "write", "issues": "write", "metadata": "read"},
         "all_permissions": False,
         "callers": "owner",
@@ -52,7 +53,7 @@ RULES = [
     {
         "job_workflow_ref": ref("scenario-restrict-permissions.yml"),
         "repositories": ["private-repo"],
-        "repository_ids": [PRIVATE_ID],
+        "repository_ids": [CALLER_REPO_ID],
         "permissions": {"metadata": "read"},
         "all_permissions": False,
         "callers": "owner",
@@ -60,7 +61,7 @@ RULES = [
     {
         "job_workflow_ref": ref("scenario-restrict-repo.yml"),
         "repositories": ["private-repo"],
-        "repository_ids": [PRIVATE_ID],
+        "repository_ids": [CALLER_REPO_ID],
         "permissions": {"contents": "read", "metadata": "read"},
         "all_permissions": False,
         "callers": "owner",
@@ -68,7 +69,7 @@ RULES = [
     {
         "job_workflow_ref": ref("scenario-cross-repo-allow.yml"),
         "repositories": ["private-repo", "restricted-repo"],
-        "repository_ids": [PRIVATE_ID, RESTRICTED_ID],
+        "repository_ids": [CALLER_REPO_ID],
         "permissions": {"contents": "read", "metadata": "read"},
         "all_permissions": False,
         "callers": "owner",
@@ -76,7 +77,7 @@ RULES = [
     {
         "job_workflow_ref": ref("scenario-sudo-mode.yml"),
         "repositories": ["private-repo", "restricted-repo"],
-        "repository_ids": [PRIVATE_ID, RESTRICTED_ID],
+        "repository_ids": [CALLER_REPO_ID],
         "permissions": {},
         "all_permissions": True,
         "callers": "owner",
@@ -85,13 +86,13 @@ RULES = [
     {
         "job_workflow_ref": ref("actions-smoke.yml"),
         "repositories": ["private-repo"],
-        "repository_ids": [PRIVATE_ID],
+        "repository_ids": [CALLER_REPO_ID],
         "permissions": {"contents": "read", "metadata": "read"},
         "all_permissions": False,
         "callers": "owner",
         "app_id": APP_ID,
     },
-    # keep metadata smoke on 6220512 for actions-smoke + release
+    # metadata smoke on 6220512
     {
         "job_workflow_ref": ref("actions-smoke.yml"),
         "repositories": ["app-store"],
@@ -103,15 +104,6 @@ RULES = [
     },
     {
         "job_workflow_ref": ref("release.yml"),
-        "repositories": ["app-store"],
-        "repository_ids": [CALLER_REPO_ID],
-        "permissions": {"metadata": "read"},
-        "all_permissions": False,
-        "callers": "owner",
-        "app_id": META_APP,
-    },
-    {
-        "job_workflow_ref": ref("oidc-suite.yml"),
         "repositories": ["app-store"],
         "repository_ids": [CALLER_REPO_ID],
         "permissions": {"metadata": "read"},
