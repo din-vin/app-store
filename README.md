@@ -286,7 +286,7 @@ OIDC **scenarios run in this repo** (`Sanity` / `sanity-tests` + `scenario-*`). 
 | `gh-app-tests/restricted-repo` | cross-repo deny / allow |
 | `gh-app-tests/public-repo` | public contrast |
 
-`Sanity` (`sanity-tests.yml`) is a **Vercel Deployment Check** (GitHub status/check name `Sanity` on the app-store project). It runs on Vercel Preview `deployment_status` (so PR branches work before merge) and on `repository_dispatch` (`vercel.deployment.ready` / `success`) once this workflow is on `main`. Both paths hit the deployment URL and publish a single `Sanity` commit status. Fork previews are skipped for secret-bearing jobs. Scenario jobs publish `report.json` / JUnit; actions scenarios exercise `./actions/token` + `./actions/cli`.
+`Sanity` (`sanity-tests.yml`) is a **Vercel Deployment Check** (GitHub status context `Sanity` on the app-store project). On PRs it uses `pull_request` (fork-safe secret withholding) and waits for the Preview deployment URL. After this workflow is on `main`, Vercel also triggers it via `repository_dispatch` (`vercel.deployment.ready` / `success`) with the deployment URL in the payload. Both paths publish a single `Sanity` commit status. Scenario jobs publish `report.json` / JUnit; actions scenarios exercise `./actions/token` + `./actions/cli`.
 
 ## Release
 
