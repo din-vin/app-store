@@ -2,7 +2,7 @@ name: release
 
 # Gates a GitHub Release (for pinning composite actions) on the in-repo Sanity
 # suite (sanity-tests) against preview, then runs a post-prod smoke against the
-# Production GitHub Deployment URL that Vercel created for this commit.
+# production token URL.
 on:
   workflow_dispatch:
     inputs:
@@ -37,6 +37,7 @@ permissions:
   pull-requests: read
 
 env:
+  PROD_TOKEN_ENDPOINT: https://github-app-manager.vercel.app/api/token
   PROD_AUDIENCE: https://github-app-manager.vercel.app
   PROD_APP_ID: "6220512" # own-gh-logger / gh-logger-local (present in production DB)
   EXPECTED_SCOPE: "metadata:read"
@@ -73,7 +74,7 @@ jobs:
           set -euo pipefail
           explicit="${INPUT_VERSION:-}"
           bump="${INPUT_BUMP:-patch}"
-          latest=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
+          latest=$(git tag -l 'v*.*.*' --sort=-v:refname | head -1 || true)
           if [ -n "$explicit" ]; then
             ver="${explicit#v}"
             if ! [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -130,50 +131,10 @@ jobs:
             echo ""
             echo "Pin composite actions with:"
             echo '```'
-            echo "uses: ${GITHUB_REPOSITORY}/actions/token@$TAG"
-            echo "uses: ${GITHUB_REPOSITORY}/actions/token@$major"
+            echo "uses: din-vin/github-token/actions/token@$TAG"
+            echo "uses: din-vin/github-token/actions/token@$major"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Record Production deployment URL
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.sha }}
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          set -euo pipefail
-          deploy_url=""
-          dep_id=""
-          for i in $(seq 1 30); do
-            dep_id=$(gh api "repos/$GITHUB_REPOSITORY/deployments?sha=$SHA&environment=Production&per_page=5" \
-              --jq '.[0].id // empty')
-            if [ -n "${dep_id:-}" ]; then
-              deploy_url=$(gh api "repos/$GITHUB_REPOSITORY/deployments/$dep_id/statuses" --jq '
-                map(select(.state == "success" and ((.environment_url // .target_url // "") != "")))
-                | if length == 0 then empty else (.[0].environment_url // .[0].target_url // empty) end
-              ')
-              deploy_url="${deploy_url%/}"
-              echo "attempt=$i deployment=$dep_id url=${deploy_url:-?}"
-              [ -n "$deploy_url" ] && break
-            else
-              echo "attempt=$i no Production deployment yet"
-            fi
-            sleep 10
-          done
-          host="${deploy_url#https://}"
-          host="${host%%/*}"
-          if [ -z "$deploy_url" ] || [[ "$deploy_url" != https://* ]] || [[ "$host" != *.vercel.app ]]; then
-            echo "::error::No Production deployment URL for $SHA"
-            exit 1
-          fi
-          body=$(gh release view "$TAG" --json body --jq .body)
-          {
-            printf '%s\n\n' "$body"
-            echo "## Production"
-            echo ""
-            echo "Deployment: $deploy_url"
-          } > release-notes.md
-          gh release edit "$TAG" --notes-file release-notes.md
 
   post_prod_smoke:
     name: post-prod oidc smoke
@@ -183,40 +144,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Resolve Production deployment URL
-        id: deploy
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          dep_id=$(gh api "repos/$GITHUB_REPOSITORY/deployments?sha=$SHA&environment=Production&per_page=5" \
-            --jq '.[0].id // empty')
-          if [ -z "${dep_id:-}" ]; then
-            echo "::error::No Production GitHub Deployment for $SHA"
-            exit 1
-          fi
-          deploy_url=$(gh api "repos/$GITHUB_REPOSITORY/deployments/$dep_id/statuses" --jq '
-            map(select(.state == "success" and ((.environment_url // .target_url // "") != "")))
-            | if length == 0 then empty else (.[0].environment_url // .[0].target_url // empty) end
-          ')
-          deploy_url="${deploy_url%/}"
-          host="${deploy_url#https://}"
-          host="${host%%/*}"
-          if [ -z "$deploy_url" ] || [[ "$deploy_url" != https://* ]] || [[ "$host" != *.vercel.app ]]; then
-            echo "::error::Production GitHub Deployment $dep_id has no Vercel URL"
-            exit 1
-          fi
-          echo "deployment_id=$dep_id" >> "$GITHUB_OUTPUT"
-          echo "deploy_url=$deploy_url" >> "$GITHUB_OUTPUT"
-          echo "endpoint=$deploy_url/api/token" >> "$GITHUB_OUTPUT"
-          echo "Using Production GitHub Deployment $dep_id $deploy_url"
-
       - name: Exchange OIDC against production
         id: exchange
-        env:
-          TOKEN_ENDPOINT: ${{ steps.deploy.outputs.endpoint }}
-          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
         run: |
           set -euo pipefail
           subject_token=$(curl -fsS -G "$ACTIONS_ID_TOKEN_REQUEST_URL" \
@@ -226,23 +155,13 @@ jobs:
           echo "$subject_token" | cut -d. -f2 | tr '_-' '/+' | awk '{while(length($0)%4){$0=$0"="} print}' | base64 -d 2>/dev/null \
             | jq '{repository,repository_id,job_workflow_ref,aud}' || true
 
-          bypass_headers=()
-          if [ -n "${VERCEL_AUTOMATION_BYPASS_SECRET:-}" ]; then
-            bypass_headers=(-H "x-vercel-protection-bypass: $VERCEL_AUTOMATION_BYPASS_SECRET")
-          fi
-          response=$(curl -sS -X POST "$TOKEN_ENDPOINT" \
-            "${bypass_headers[@]}" \
+          response=$(curl -sS -X POST "$PROD_TOKEN_ENDPOINT" \
             --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:token-exchange' \
             --data-urlencode "subject_token=$subject_token" \
             --data-urlencode 'subject_token_type=urn:ietf:params:oauth:token-type:id_token' \
             --data-urlencode "audience=$PROD_AUDIENCE" \
             --data-urlencode "app_id=$PROD_APP_ID")
-          if ! echo "$response" | jq '{error, error_description, token_type, expires_in, scope}'; then
-            echo "::error::production token endpoint returned non-JSON"
-            printf '%s\n' "$response" | head -c 300
-            echo
-            exit 1
-          fi
+          echo "$response" | jq '{error, error_description, token_type, expires_in, scope}'
           access_token=$(echo "$response" | jq -r '.access_token // empty')
           scope=$(echo "$response" | jq -r '.scope // empty')
           if [ -z "$access_token" ]; then
@@ -285,11 +204,10 @@ jobs:
         env:
           SCOPE: ${{ steps.exchange.outputs.scope }}
           RELEASE_TAG: ${{ needs.release.outputs.tag }}
-          TOKEN_ENDPOINT: ${{ steps.deploy.outputs.endpoint }}
         run: |
           {
             echo "### Post-prod smoke"
-            echo "- endpoint: \`$TOKEN_ENDPOINT\`"
+            echo "- endpoint: \`$PROD_TOKEN_ENDPOINT\`"
             echo "- app: \`$PROD_APP_ID\`"
             echo "- scope: \`$SCOPE\`"
             echo "- release: \`$RELEASE_TAG\`"

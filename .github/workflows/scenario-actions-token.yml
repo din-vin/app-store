@@ -15,11 +15,6 @@ on:
         type: string
         required: false
         default: preview
-      action-ref:
-        description: Optional git tag or SHA to load actions/token from. Empty uses the caller checkout.
-        type: string
-        required: false
-        default: ""
     secrets:
       VERCEL_AUTOMATION_BYPASS_SECRET:
         required: false
@@ -54,12 +49,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        if: ${{ inputs.action-ref == '' }}
-
-      - uses: actions/checkout@v7
-        if: ${{ inputs.action-ref != '' }}
-        with:
-          ref: ${{ inputs.action-ref }}
 
       - name: Metadata exchange (actions/token)
         id: meta
