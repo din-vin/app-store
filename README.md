@@ -286,9 +286,7 @@ OIDC **scenarios run in this repo** (`Sanity` / `sanity-tests` + `scenario-*`). 
 | `gh-app-tests/restricted-repo` | cross-repo deny / allow |
 | `gh-app-tests/public-repo` | public contrast |
 
-`Sanity` (`sanity-tests.yml`) on PRs waits for the Vercel Preview deploy URL, then runs the scenario jobs (`scenario-happy_path`, …) with `report.json` / JUnit summary.
-
-`actions-smoke` exercises local `./actions/token` + `./actions/cli` (metadata deny + private contents allow) against the resolved endpoint matrix.
+`Sanity` (`sanity-tests.yml`) on PRs waits for the Vercel Preview deploy URL, then runs the scenario jobs (`scenario-happy_path`, …, `scenario-actions_token`, `scenario-actions_cli`) with `report.json` / JUnit summary. The actions scenarios exercise local `./actions/token` + `./actions/cli` (metadata deny + private contents allow).
 
 ## Release
 

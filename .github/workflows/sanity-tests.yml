@@ -1,7 +1,7 @@
 name: Sanity
 
 # Check group title: Sanity (workflow file: sanity-tests.yml).
-# OIDC scenario suite (fixtures in gh-app-tests). Same jobs as the old oidc-suite / oidc-tests.
+# OIDC scenario suite (fixtures in gh-app-tests) plus composite actions/token + actions/cli scenarios.
 on:
   workflow_dispatch:
     inputs:
@@ -41,6 +41,8 @@ on:
       - '.github/workflows/sanity-tests.yml'
       - '.github/workflows/scenario-*.yml'
       - '.github/actions/oidc-scenario/**'
+      - 'actions/token/**'
+      - 'actions/cli/**'
       - 'scripts/oidc-report.mjs'
       - 'scenarios/**'
 
@@ -185,9 +187,25 @@ jobs:
       token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
       audience: ${{ needs.resolve.outputs.audience }}
     secrets: inherit
+  actions_token:
+    needs: resolve
+    uses: ./.github/workflows/scenario-actions-token.yml
+    with:
+      token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
+      audience: ${{ needs.resolve.outputs.audience }}
+      target: ${{ needs.resolve.outputs.target }}
+    secrets: inherit
+  actions_cli:
+    needs: resolve
+    uses: ./.github/workflows/scenario-actions-cli.yml
+    with:
+      token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
+      audience: ${{ needs.resolve.outputs.audience }}
+      target: ${{ needs.resolve.outputs.target }}
+    secrets: inherit
 
   summary:
-    needs: [resolve, happy_path, restrict_permissions, restrict_repo, sudo_mode, deny_unmatched, cross_repo_allow, cleanup_issues]
+    needs: [resolve, happy_path, restrict_permissions, restrict_repo, sudo_mode, deny_unmatched, cross_repo_allow, cleanup_issues, actions_token, actions_cli]
     if: always()
     runs-on: ubuntu-latest
     steps:

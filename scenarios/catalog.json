@@ -46,6 +46,16 @@
       "id": "cleanup_issues",
       "workflow": ".github/workflows/scenario-cleanup-issues.yml",
       "rule": "write contents+issues (same as happy_path)"
+    },
+    {
+      "id": "actions_token",
+      "workflow": ".github/workflows/scenario-actions-token.yml",
+      "rule": "composite actions/token (6220512 metadata + 6286622 contents)"
+    },
+    {
+      "id": "actions_cli",
+      "workflow": ".github/workflows/scenario-actions-cli.yml",
+      "rule": "composite actions/cli (6220512 metadata)"
     }
   ]
 }

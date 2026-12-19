@@ -82,9 +82,9 @@ RULES = [
         "all_permissions": True,
         "callers": "owner",
     },
-    # actions-smoke contents probe (6286622)
+    # composite actions/token contents probe (6286622)
     {
-        "job_workflow_ref": ref("actions-smoke.yml"),
+        "job_workflow_ref": ref("scenario-actions-token.yml"),
         "repositories": ["private-repo"],
         "repository_ids": [CALLER_REPO_ID],
         "permissions": {"contents": "read", "metadata": "read"},
@@ -92,9 +92,18 @@ RULES = [
         "callers": "owner",
         "app_id": APP_ID,
     },
-    # metadata smoke on 6220512
+    # composite actions/token + actions/cli metadata (6220512)
     {
-        "job_workflow_ref": ref("actions-smoke.yml"),
+        "job_workflow_ref": ref("scenario-actions-token.yml"),
+        "repositories": ["app-store"],
+        "repository_ids": [CALLER_REPO_ID],
+        "permissions": {"metadata": "read"},
+        "all_permissions": False,
+        "callers": "owner",
+        "app_id": META_APP,
+    },
+    {
+        "job_workflow_ref": ref("scenario-actions-cli.yml"),
         "repositories": ["app-store"],
         "repository_ids": [CALLER_REPO_ID],
         "permissions": {"metadata": "read"},
