@@ -297,7 +297,7 @@ GitHub Actions → **release** (workflow dispatch) on `main`:
 
 1. **preview Sanity** — runs in-repo `sanity-tests` against `github-app-store-preview.vercel.app`
 2. **tag + GitHub Release** — creates `vX.Y.Z` and moving major tag (`v1`, …) for pinning `uses: din-vin/github-token/actions/…@vX.Y.Z`
-3. **post-prod oidc smoke** — exchanges against production `https://github-app-manager.vercel.app` (app `6220512`, `metadata:read`) and asserts allow/deny
+3. **post-prod oidc smoke** — exchanges against the Production GitHub Deployment URL for that commit (app `6220512`, `metadata:read`) and asserts allow/deny
 
 Preview deploys need `VERCEL_AUTOMATION_BYPASS_SECRET` for protected Preview URLs.
 
