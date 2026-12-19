@@ -1,8 +1,7 @@
 name: actions-smoke
 
-# One smoke path; resolve picks endpoint/audience/bypass per target.
-# - pull_request → this SHA's Vercel Preview deploy URL (+ remote oidc-tests mirrored as checks)
-# - push / workflow_dispatch → stable preview alias and/or production
+# Composite-action smoke against resolved endpoint(s).
+# Full OIDC scenarios live in oidc-suite.yml (same repo; fixtures in gh-app-tests).
 on:
   workflow_dispatch:
     inputs:
@@ -17,14 +16,12 @@ on:
       - '.github/workflows/actions-smoke.yml'
       - 'actions/token/**'
       - 'actions/cli/**'
-      - 'scripts/mirror-remote-run.sh'
 
 permissions:
   id-token: write
   contents: read
   deployments: read
   statuses: read
-  checks: write
 
 env:
   PREVIEW_ALIAS_ENDPOINT: https://github-app-store-preview.vercel.app/api/token
@@ -32,8 +29,8 @@ env:
   PROD_TOKEN_ENDPOINT: https://github-app-manager.vercel.app/api/token
   PROD_AUDIENCE: https://github-app-manager.vercel.app
   META_APP_ID: "6220512"
-  PRIVATE_REPO: gh-app-tests/repo-target
-  OIDC_TESTS_REPO: gh-app-tests/oidc-tests
+  CONTENTS_APP_ID: "6286622"
+  PRIVATE_REPO: gh-app-tests/private-repo
 
 jobs:
   resolve:
@@ -41,10 +38,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.out.outputs.matrix }}
-      run_remote: ${{ steps.out.outputs.run_remote }}
-      token_endpoint: ${{ steps.out.outputs.token_endpoint }}
-      audience: ${{ steps.out.outputs.audience }}
-      head_sha: ${{ steps.out.outputs.head_sha }}
     steps:
       - name: Build target matrix
         id: out
@@ -55,11 +48,6 @@ jobs:
           INPUT_TARGET: ${{ inputs.target || 'all' }}
         run: |
           set -euo pipefail
-          echo "head_sha=$SHA" >> "$GITHUB_OUTPUT"
-          run_remote=false
-          token_endpoint=
-          audience=
-
           if [ "$EVENT" = pull_request ]; then
             echo "Waiting for Vercel Preview deployment of $SHA"
             url=""
@@ -84,24 +72,13 @@ jobs:
               fi
               sleep 10
             done
-            if [ -z "$url" ]; then
-              echo "::error::Timed out waiting for Vercel Preview URL for $SHA"
-              exit 1
-            fi
+            [ -n "$url" ] || { echo "::error::Timed out waiting for Preview URL"; exit 1; }
             matrix=$(jq -cn \
               --arg name "pr-deploy" \
               --arg endpoint "$url/api/token" \
               --arg audience "$PREVIEW_AUDIENCE" \
               --argjson bypass true \
               '[{name:$name, token_endpoint:$endpoint, audience:$audience, bypass:$bypass}]')
-            run_remote=true
-            token_endpoint="$url/api/token"
-            audience="$PREVIEW_AUDIENCE"
-            {
-              echo "### Resolve"
-              echo "- sha: \`$SHA\`"
-              echo "- deploy: $url"
-            } >> "$GITHUB_STEP_SUMMARY"
           else
             target="${INPUT_TARGET:-all}"
             rows='[]'
@@ -118,22 +95,12 @@ jobs:
                 '$rows + [{name:"production", token_endpoint:$endpoint, audience:$audience, bypass:false}]')
             fi
             matrix="$rows"
-            {
-              echo "### Resolve"
-              echo "- target input: \`$target\`"
-              echo "- matrix: \`$matrix\`"
-            } >> "$GITHUB_STEP_SUMMARY"
           fi
-
-          {
-            echo "matrix=$matrix"
-            echo "run_remote=$run_remote"
-            echo "token_endpoint=$token_endpoint"
-            echo "audience=$audience"
-          } >> "$GITHUB_OUTPUT"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "matrix=$matrix"
 
   smoke:
-    name: ${{ matrix.name }} — metadata + private deny
+    name: ${{ matrix.name }} — actions/token
     needs: resolve
     runs-on: ubuntu-latest
     strategy:
@@ -142,39 +109,50 @@ jobs:
         include: ${{ fromJson(needs.resolve.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
-      - name: Exchange via actions/token
-        id: tok
+      - name: Metadata exchange
+        id: meta
         uses: ./actions/token
         with:
           app-id: ${{ env.META_APP_ID }}
           token-endpoint: ${{ matrix.token_endpoint }}
           audience: ${{ matrix.audience }}
           protection-bypass: ${{ matrix.bypass && secrets.VERCEL_AUTOMATION_BYPASS_SECRET || '' }}
-      - name: Metadata allow on this repo
+      - name: Metadata allow + private contents denied
         env:
-          GH_TOKEN: ${{ steps.tok.outputs.access-token }}
-          SCOPE: ${{ steps.tok.outputs.scope }}
+          GH_TOKEN: ${{ steps.meta.outputs.access-token }}
+          SCOPE: ${{ steps.meta.outputs.scope }}
           REPO: ${{ github.repository }}
-          TARGET: ${{ matrix.name }}
+          PRIVATE_REPO: ${{ env.PRIVATE_REPO }}
           ENDPOINT: ${{ matrix.token_endpoint }}
         run: |
           set -euo pipefail
-          echo "target=$TARGET endpoint=$ENDPOINT"
-          echo "scope=$SCOPE"
+          echo "endpoint=$ENDPOINT scope=$SCOPE"
           [ "$SCOPE" = "metadata:read" ]
           gh api "repos/$REPO" --jq .full_name
-      - name: Private contents denied (metadata-only token)
-        env:
-          GH_TOKEN: ${{ steps.tok.outputs.access-token }}
-          PRIVATE_REPO: ${{ env.PRIVATE_REPO }}
-        run: |
-          set -euo pipefail
           set +e
           out=$(gh api "repos/$PRIVATE_REPO/contents/README.md" --jq .name 2>&1)
           code=$?
           set -e
           [ $code -ne 0 ] || { echo "unexpected private contents access: $out"; exit 1; }
           echo "correctly denied private contents"
+      - name: Contents exchange (fixture private-repo)
+        id: contents
+        uses: ./actions/token
+        with:
+          app-id: ${{ env.CONTENTS_APP_ID }}
+          token-endpoint: ${{ matrix.token_endpoint }}
+          audience: ${{ matrix.audience }}
+          protection-bypass: ${{ matrix.bypass && secrets.VERCEL_AUTOMATION_BYPASS_SECRET || '' }}
+      - name: Private contents allow
+        env:
+          GH_TOKEN: ${{ steps.contents.outputs.access-token }}
+          SCOPE: ${{ steps.contents.outputs.scope }}
+          PRIVATE_REPO: ${{ env.PRIVATE_REPO }}
+        run: |
+          set -euo pipefail
+          echo "scope=$SCOPE"
+          echo "$SCOPE" | grep -q 'contents:read'
+          gh api "repos/$PRIVATE_REPO/contents/README.md" --jq .name
       - name: CLI action metadata
         uses: ./actions/cli
         with:
@@ -185,44 +163,3 @@ jobs:
           run: |
             set -euo pipefail
             gh api "repos/$GITHUB_REPOSITORY" --jq .full_name
-
-  # Waiters for remote oidc-tests. Check Runs on the PR head use the same names as
-  # in oidc-tests (scenario-*, action-token-private-*), plus the suite report table.
-  remote_test:
-    # Waiter only — scenario Check Runs use oidc-tests names (scenario-*, action-token-*).
-    name: wait / ${{ matrix.name }}
-    needs: resolve
-    if: needs.resolve.outputs.run_remote == 'true'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: oidc-suite
-            workflow: suite.yml
-            poll_seconds: "8"
-          - name: action-token-private-allow
-            workflow: action-token-private-allow.yml
-            poll_seconds: "5"
-          - name: action-token-private-deny
-            workflow: action-token-private-deny.yml
-            poll_seconds: "5"
-    steps:
-      - uses: actions/checkout@v7
-      - name: Dispatch + mirror remote run
-        env:
-          REMOTE_GH_TOKEN: ${{ secrets.OIDC_TESTS_TOKEN }}
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_SHA: ${{ needs.resolve.outputs.head_sha }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          chmod +x scripts/mirror-remote-run.sh
-          scripts/mirror-remote-run.sh \
-            --repo "$OIDC_TESTS_REPO" \
-            --workflow "${{ matrix.workflow }}" \
-            --ref main \
-            --sha "${{ needs.resolve.outputs.head_sha }}" \
-            --input "token-endpoint=${{ needs.resolve.outputs.token_endpoint }}" \
-            --input "audience=${{ needs.resolve.outputs.audience }}" \
-            --poll-seconds "${{ matrix.poll_seconds }}"

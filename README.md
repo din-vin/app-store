@@ -278,26 +278,28 @@ console.log(`Created ${issue.html_url}`)
 
 ## CI smoke URLs
 
-`actions-smoke` is one job path. A **resolve** step builds a matrix of `{ token_endpoint, audience, bypass }`; the same metadata + private-deny + CLI steps run for each entry.
+OIDC **scenarios run in this repo** (`oidc-suite` + `scenario-*`). `gh-app-tests` only provides fixture repos:
 
-| Trigger | Targets |
+| Fixture | Role |
 | --- | --- |
-| **pull_request** | this commit’s Vercel Preview URL; also dispatches oidc-suite + private allow/deny with that endpoint |
-| **push** / **workflow_dispatch** | stable preview alias and/or production (`target`: `all` \| `preview` \| `production`) |
+| `gh-app-tests/private-repo` | private contents / issues allow |
+| `gh-app-tests/restricted-repo` | cross-repo deny / allow |
+| `gh-app-tests/public-repo` | public contrast |
 
-OIDC audience is always the env’s `APP_BASE_URL` (`https://github-app-store-preview.vercel.app` or `https://github-app-manager.vercel.app`), even when the request hits a per-commit Preview deploy URL. Same idea as oidc-suite’s `target=preview|production`.
+`oidc-suite` on PRs waits for the Vercel Preview deploy URL, then runs the same scenario jobs as before (`scenario-happy_path`, …) with `report.json` / JUnit summary.
 
-Remote oidc-tests runs are mirrored onto this repo with [`scripts/mirror-remote-run.sh`](scripts/mirror-remote-run.sh): each remote job becomes a Check Run on the PR/commit head and updates as that job finishes (also used by **release** for preview oidc-suite scenarios).
+`actions-smoke` exercises local `./actions/token` + `./actions/cli` (metadata deny + private contents allow) against the resolved endpoint matrix.
 
 ## Release
 
+
 GitHub Actions → **release** (workflow dispatch) on `main`:
 
-1. **preview oidc-suite** — runs [`gh-app-tests/oidc-tests`](https://github.com/gh-app-tests/oidc-tests) against `github-app-store-preview.vercel.app`
+1. **preview oidc-suite** — runs the in-repo `oidc-suite` against `github-app-store-preview.vercel.app`
 2. **tag + GitHub Release** — creates `vX.Y.Z` and moving major tag (`v1`, …) for pinning `uses: din-vin/github-token/actions/…@vX.Y.Z`
 3. **post-prod oidc smoke** — exchanges against production `https://github-app-manager.vercel.app` (app `6220512`, `metadata:read`) and asserts allow/deny
 
-Required secret: `OIDC_TESTS_TOKEN` — a PAT (or GitHub App token) that can `workflow:write` + `actions:read` on `gh-app-tests/oidc-tests`.
+Preview deploys need `VERCEL_AUTOMATION_BYPASS_SECRET` for protected Preview URLs.
 
 ## Development
 

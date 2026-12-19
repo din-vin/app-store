@@ -1,0 +1,218 @@
+name: oidc-suite
+
+# Local scenario suite (fixtures in gh-app-tests). Same jobs/names as the old oidc-tests suite.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Endpoint target (ignored when token-endpoint is set)
+        type: choice
+        options: [preview, production]
+        default: preview
+      token-endpoint:
+        description: Optional override (e.g. Vercel Preview deploy /api/token)
+        required: false
+        type: string
+      audience:
+        description: Optional OIDC audience override
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: false
+        default: preview
+      token-endpoint:
+        type: string
+        required: false
+        default: ""
+      audience:
+        type: string
+        required: false
+        default: ""
+    secrets:
+      VERCEL_AUTOMATION_BYPASS_SECRET:
+        required: false
+  pull_request:
+  push:
+    paths:
+      - '.github/workflows/oidc-suite.yml'
+      - '.github/workflows/scenario-*.yml'
+      - '.github/actions/oidc-scenario/**'
+      - 'scripts/oidc-report.mjs'
+      - 'scenarios/**'
+
+permissions:
+  id-token: write
+  contents: read
+  actions: read
+  deployments: read
+  statuses: read
+
+env:
+  APP_ID: "6286622"
+  PREVIEW_TOKEN_ENDPOINT: https://github-app-store-preview.vercel.app/api/token
+  PREVIEW_AUDIENCE: https://github-app-store-preview.vercel.app
+  PROD_TOKEN_ENDPOINT: https://github-app-manager.vercel.app/api/token
+  PROD_AUDIENCE: https://github-app-manager.vercel.app
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      app_id: ${{ steps.out.outputs.app_id }}
+      token_endpoint: ${{ steps.out.outputs.token_endpoint }}
+      audience: ${{ steps.out.outputs.audience }}
+      target: ${{ steps.out.outputs.target }}
+    steps:
+      - id: out
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          INPUT_TARGET: ${{ inputs.target || 'preview' }}
+          INPUT_ENDPOINT: ${{ inputs.token-endpoint || '' }}
+          INPUT_AUDIENCE: ${{ inputs.audience || '' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          target="${INPUT_TARGET:-preview}"
+          endpoint="${INPUT_ENDPOINT:-}"
+          audience="${INPUT_AUDIENCE:-}"
+          echo "app_id=$APP_ID" >> "$GITHUB_OUTPUT"
+
+          if [ "$EVENT" = pull_request ] && [ -z "$endpoint" ]; then
+            echo "Waiting for Vercel Preview deployment of $SHA"
+            url=""
+            for i in $(seq 1 90); do
+              dep_id=$(gh api "repos/$GITHUB_REPOSITORY/deployments?sha=$SHA&environment=Preview&per_page=5" \
+                --jq '.[0].id // empty')
+              if [ -n "${dep_id:-}" ]; then
+                status_json=$(gh api "repos/$GITHUB_REPOSITORY/deployments/$dep_id/statuses" --jq '.[0] // {}')
+                state=$(printf '%s' "$status_json" | jq -r '.state // empty')
+                env_url=$(printf '%s' "$status_json" | jq -r '.environment_url // .target_url // empty')
+                echo "attempt=$i deployment=$dep_id state=${state:-?} url=${env_url:-?}"
+                if [ "$state" = success ] && [ -n "$env_url" ]; then
+                  url="${env_url%/}"
+                  break
+                fi
+                if [ "$state" = failure ] || [ "$state" = error ]; then
+                  echo "::error::Vercel Preview deployment $dep_id ended in $state"
+                  exit 1
+                fi
+              else
+                echo "attempt=$i no Preview deployment yet"
+              fi
+              sleep 10
+            done
+            [ -n "$url" ] || { echo "::error::Timed out waiting for Preview URL"; exit 1; }
+            endpoint="$url/api/token"
+            audience="${audience:-$PREVIEW_AUDIENCE}"
+            target=pr-deploy
+            echo "Using deploy $url"
+          elif [ -n "$endpoint" ]; then
+            target=custom
+            audience="${audience:-$PREVIEW_AUDIENCE}"
+          elif [ "$target" = production ]; then
+            endpoint="$PROD_TOKEN_ENDPOINT"
+            audience="${audience:-$PROD_AUDIENCE}"
+          else
+            target=preview
+            endpoint="$PREVIEW_TOKEN_ENDPOINT"
+            audience="${audience:-$PREVIEW_AUDIENCE}"
+          fi
+          {
+            echo "target=$target"
+            echo "token_endpoint=$endpoint"
+            echo "audience=$audience"
+          } >> "$GITHUB_OUTPUT"
+
+  happy_path:
+    needs: resolve
+    uses: ./.github/workflows/scenario-happy-path.yml
+    with:
+      app-id: ${{ needs.resolve.outputs.app_id }}
+      token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
+      audience: ${{ needs.resolve.outputs.audience }}
+    secrets: inherit
+  restrict_permissions:
+    needs: resolve
+    uses: ./.github/workflows/scenario-restrict-permissions.yml
+    with:
+      app-id: ${{ needs.resolve.outputs.app_id }}
+      token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
+      audience: ${{ needs.resolve.outputs.audience }}
+    secrets: inherit
+  restrict_repo:
+    needs: resolve
+    uses: ./.github/workflows/scenario-restrict-repo.yml
+    with:
+      app-id: ${{ needs.resolve.outputs.app_id }}
+      token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
+      audience: ${{ needs.resolve.outputs.audience }}
+    secrets: inherit
+  sudo_mode:
+    needs: resolve
+    uses: ./.github/workflows/scenario-sudo-mode.yml
+    with:
+      app-id: ${{ needs.resolve.outputs.app_id }}
+      token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
+      audience: ${{ needs.resolve.outputs.audience }}
+    secrets: inherit
+  deny_unmatched:
+    needs: resolve
+    uses: ./.github/workflows/scenario-deny-unmatched.yml
+    with:
+      app-id: ${{ needs.resolve.outputs.app_id }}
+      token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
+      audience: ${{ needs.resolve.outputs.audience }}
+    secrets: inherit
+  cross_repo_allow:
+    needs: resolve
+    uses: ./.github/workflows/scenario-cross-repo-allow.yml
+    with:
+      app-id: ${{ needs.resolve.outputs.app_id }}
+      token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
+      audience: ${{ needs.resolve.outputs.audience }}
+    secrets: inherit
+  cleanup_issues:
+    needs: [resolve, happy_path, sudo_mode]
+    if: always()
+    uses: ./.github/workflows/scenario-cleanup-issues.yml
+    with:
+      app-id: ${{ needs.resolve.outputs.app_id }}
+      token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
+      audience: ${{ needs.resolve.outputs.audience }}
+    secrets: inherit
+
+  summary:
+    needs: [resolve, happy_path, restrict_permissions, restrict_repo, sudo_mode, deny_unmatched, cross_repo_allow, cleanup_issues]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download scenario results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: scenario-*
+          path: test-results/artifacts
+          merge-multiple: false
+      - name: Collect JSON results
+        run: |
+          set -euo pipefail
+          mkdir -p test-results/scenarios
+          find test-results/artifacts -name '*.json' -exec cp {} test-results/scenarios/ \;
+          ls -la test-results/scenarios || true
+      - name: Build report (JSON + JUnit + job summary)
+        env:
+          OIDC_TARGET: ${{ needs.resolve.outputs.target }}
+        run: node scripts/oidc-report.mjs test-results/scenarios test-results
+      - name: Upload suite report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: oidc-suite-report-${{ needs.resolve.outputs.target }}
+          path: |
+            test-results/report.json
+            test-results/junit.xml
+            test-results/scenarios/

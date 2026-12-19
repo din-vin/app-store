@@ -1,6 +1,6 @@
 name: release
 
-# Gates a GitHub Release (for pinning composite actions) on the oidc-tests suite
+# Gates a GitHub Release (for pinning composite actions) on the in-repo oidc-suite
 # against preview, then runs a post-prod smoke against the production token URL.
 on:
   workflow_dispatch:
@@ -31,11 +31,8 @@ permissions:
   contents: write
   id-token: write
   actions: read
-  checks: write
 
 env:
-  OIDC_TESTS_REPO: gh-app-tests/oidc-tests
-  OIDC_SUITE_WORKFLOW: suite.yml
   PROD_TOKEN_ENDPOINT: https://github-app-manager.vercel.app/api/token
   PROD_AUDIENCE: https://github-app-manager.vercel.app
   PROD_APP_ID: "6220512" # own-gh-logger / gh-logger-local (present in production DB)
@@ -45,23 +42,10 @@ jobs:
   preview_oidc_suite:
     name: preview oidc-suite
     if: ${{ inputs.skip_preview_suite != true && inputs.skip_preview_suite != 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Dispatch preview oidc-suite and mirror scenario checks
-        env:
-          REMOTE_GH_TOKEN: ${{ secrets.OIDC_TESTS_TOKEN }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          chmod +x scripts/mirror-remote-run.sh
-          scripts/mirror-remote-run.sh \
-            --repo "$OIDC_TESTS_REPO" \
-            --workflow "$OIDC_SUITE_WORKFLOW" \
-            --ref main \
-            --sha "$GITHUB_SHA" \
-            --input target=preview \
-            --poll-seconds 8
+    uses: ./.github/workflows/oidc-suite.yml
+    with:
+      target: preview
+    secrets: inherit
 
   release:
     name: tag and GitHub Release
