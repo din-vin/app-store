@@ -142,7 +142,7 @@ def upsert(conn, rule: dict) -> None:
                 "repositories": json.dumps(rule["repositories"]),
                 "permissions": json.dumps(rule["permissions"]),
                 "all_permissions": rule["all_permissions"],
-                "installations": json.dumps("own"),
+                "installations": json.dumps(rule.get("installations", ["gh-app-tests"] if rule.get("app_id", APP_ID)==APP_ID else "own")),
                 "callers": json.dumps(rule["callers"]),
                 "created_by": CREATED_BY,
                 "now": now,
