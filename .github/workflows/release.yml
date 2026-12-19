@@ -32,6 +32,9 @@ permissions:
   contents: write
   id-token: write
   actions: read
+  deployments: write
+  statuses: write
+  pull-requests: read
 
 env:
   PROD_TOKEN_ENDPOINT: https://github-app-manager.vercel.app/api/token
