@@ -66,7 +66,6 @@ on:
       - '.github/actions/oidc-scenario/**'
       - 'actions/token/**'
       - 'actions/cli/**'
-      - 'scripts/oidc-report.mjs'
       - 'scenarios/**'
 
 concurrency:
@@ -423,7 +422,7 @@ jobs:
       - name: Build report (JSON + JUnit + job summary)
         env:
           OIDC_TARGET: ${{ needs.resolve.outputs.target }}
-        run: node scripts/oidc-report.mjs test-results/scenarios test-results
+        run: node .github/actions/oidc-scenario/oidc-report.mjs test-results/scenarios test-results
       - name: Require every scenario job
         if: always()
         env:
