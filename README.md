@@ -286,7 +286,9 @@ OIDC **scenarios run in this repo** (`Sanity` / `sanity-tests` + `scenario-*`). 
 | `gh-app-tests/restricted-repo` | cross-repo deny / allow |
 | `gh-app-tests/public-repo` | public contrast |
 
-`Sanity` (`sanity-tests.yml`) is a **Vercel Deployment Check** (GitHub status context `Sanity` on the app-store project). It does **not** run on fork PRs. On same-repo PRs it uses `pull_request` and waits for the Preview deployment URL. After this workflow is on `main`, Vercel also triggers it via `repository_dispatch` (`vercel.deployment.ready` / `success`). Only a trusted run whose summary succeeded may write the `Sanity` commit status. Vercel fork protection should keep fork PRs from deploying. Scenario jobs publish `report.json` / JUnit; actions scenarios exercise `./actions/token` + `./actions/cli`.
+Vercel already creates a **GitHub Deployment** for each deploy: environment `Preview` or `Production` (same names as Vercel) and `environment_url` set to the Vercel URL.
+
+`Sanity` (`sanity-tests.yml`) waits for that GitHub Deployment, tests the Vercel URL, and writes the check result back onto the same deployment (`log_url` = the Actions run). It still publishes the `Sanity` commit status used as the Vercel Deployment Check. Jobs that need an environment use GitHub `Preview` / `Production` with `deployment: false`, so Actions does not create a second deployment. Fork PRs are skipped. Scenario jobs publish `report.json` / JUnit; actions scenarios exercise `./actions/token` + `./actions/cli`.
 
 ## Release
 

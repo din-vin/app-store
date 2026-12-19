@@ -92,4 +92,4 @@ jobs:
         with:
           name: scenario-actions_cli
           path: test-results/scenarios/actions_cli.json
-          if-no-files-found: warn
+          if-no-files-found: error

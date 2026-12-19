@@ -66,4 +66,4 @@ jobs:
         with:
           name: scenario-restrict_permissions
           path: test-results/scenarios/restrict_permissions.json
-          if-no-files-found: warn
+          if-no-files-found: error

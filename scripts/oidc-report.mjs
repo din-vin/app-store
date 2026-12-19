@@ -4,20 +4,41 @@ import path from 'node:path'
 
 const dir = process.argv[2] || 'test-results/scenarios'
 const outDir = process.argv[3] || 'test-results'
+const catalogPath = process.env.OIDC_CATALOG || 'scenarios/catalog.json'
 fs.mkdirSync(outDir, { recursive: true })
+const catalog = JSON.parse(fs.readFileSync(catalogPath, 'utf8'))
+const expectedIds = (catalog.scenarios || []).map((s) => s.id)
+if (expectedIds.length === 0) {
+  console.error(`catalog ${catalogPath} has no scenarios`)
+  process.exit(1)
+}
 const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.json')) : []
 const scenarios = files.map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')))
+const seen = new Set(scenarios.map((s) => s.id))
+for (const id of expectedIds) {
+  if (!seen.has(id)) {
+    scenarios.push({
+      id,
+      name: id,
+      status: 'failed',
+      duration_ms: 0,
+      assertions: [{ id: 'missing_result', status: 'failed', message: `missing result for required scenario ${id}` }],
+    })
+  }
+}
+const unexpected = scenarios.filter((s) => !expectedIds.includes(s.id)).map((s) => s.id)
 scenarios.sort((a, b) => a.id.localeCompare(b.id))
 
 const passed = scenarios.filter((s) => s.status === 'passed').length
 const failed = scenarios.filter((s) => s.status === 'failed').length
 const skipped = scenarios.filter((s) => s.status === 'skipped').length
+const incomplete = expectedIds.some((id) => !seen.has(id)) || unexpected.length > 0
 const report = {
   schema_version: 1,
   suite: 'oidc-exchange',
   suite_id: 'oidc-exchange',
   name: 'OIDC token exchange scenarios',
-  status: failed ? 'failed' : scenarios.length === 0 ? 'failed' : 'passed',
+  status: failed || incomplete || scenarios.length === 0 ? 'failed' : 'passed',
   counts: { total: scenarios.length, passed, failed, skipped },
   scenarios,
   labels: {
@@ -87,4 +108,5 @@ const lines = [
 const summary = process.env.GITHUB_STEP_SUMMARY
 if (summary) fs.appendFileSync(summary, lines.join('\n') + '\n')
 console.log(JSON.stringify({ status: report.status, counts: report.counts, source: report.source }, null, 2))
-if (failed || scenarios.length === 0) process.exit(1)
+if (unexpected.length) console.error(`unexpected scenario results: ${unexpected.join(', ')}`)
+if (failed || incomplete || scenarios.length === 0) process.exit(1)

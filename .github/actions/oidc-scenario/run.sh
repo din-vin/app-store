@@ -10,6 +10,23 @@ ASSERTIONS='[]'
 CREATED_ISSUES='[]'
 TARGET_REPO="${TARGET_REPO:-${FIXTURE_PRIVATE_REPO:-gh-app-tests/private-repo}}"
 
+write_crash_result() {
+  local rc="$1"
+  [ -f "$RESULT_PATH" ] && return 0
+  jq -n \
+    --arg id "${SCENARIO_ID:-unknown}" \
+    --arg name "${SCENARIO_NAME:-unknown}" \
+    --arg status failed \
+    --argjson duration_ms 0 \
+    --arg message "scenario script exited ${rc} before writing a result" \
+    '{
+      id:$id, name:$name, status:$status, duration_ms:$duration_ms,
+      assertions:[{id:"script_exit", status:"failed", message:$message}],
+      labels:{feature:"oidc-token-exchange", layer:"e2e", suite:"oidc-exchange"}
+    }' > "$RESULT_PATH" || true
+}
+trap 'rc=$?; write_crash_result "$rc"; exit "$rc"' EXIT
+
 add_assert() {
   local id="$1" status="$2" message="$3"
   ASSERTIONS=$(jq -c --arg id "$id" --arg status "$status" --arg message "$message" \
@@ -75,7 +92,10 @@ fi
 response=$(curl -sS -L -X POST "$TOKEN_ENDPOINT" \
   "${bypass_headers[@]}" \
   "${form[@]}")
-echo "$response" | jq '{error, error_description, token_type, expires_in, scope}'
+if ! echo "$response" | jq '{error, error_description, token_type, expires_in, scope}'; then
+  add_assert exchange_parse failed "token endpoint returned non-JSON"
+  finish failed || exit 1
+fi
 
 error=$(echo "$response" | jq -r '.error // empty')
 access_token=$(echo "$response" | jq -r '.access_token // empty')

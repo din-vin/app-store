@@ -66,4 +66,4 @@ jobs:
         with:
           name: scenario-cross_repo_allow
           path: test-results/scenarios/cross_repo_allow.json
-          if-no-files-found: warn
+          if-no-files-found: error
