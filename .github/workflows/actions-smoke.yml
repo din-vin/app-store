@@ -189,7 +189,8 @@ jobs:
   # Waiters for remote oidc-tests. Check Runs on the PR head use the same names as
   # in oidc-tests (scenario-*, action-token-private-*), plus the suite report table.
   remote_test:
-    name: ${{ matrix.name }}
+    # Waiter only — scenario Check Runs use oidc-tests names (scenario-*, action-token-*).
+    name: wait / ${{ matrix.name }}
     needs: resolve
     if: needs.resolve.outputs.run_remote == 'true'
     runs-on: ubuntu-latest
