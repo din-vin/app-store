@@ -122,6 +122,7 @@ jobs:
             gh release edit "$MOVING_TAG" \
               --title "Preview PR #${PR_NUMBER}" \
               --notes-file preview-notes.md \
+              --target "$SHA" \
               --prerelease
           else
             gh release create "$MOVING_TAG" \
@@ -129,6 +130,7 @@ jobs:
               --prerelease \
               --title "Preview PR #${PR_NUMBER}" \
               --notes-file preview-notes.md
+            gh release edit "$MOVING_TAG" --target "$SHA" --prerelease
           fi
 
       - name: Comment preview tag on the pull request
@@ -222,46 +224,16 @@ jobs:
   pin:
     name: Check pinned preview action
     needs: [publish, preview_url]
-    runs-on: ubuntu-latest
-    outputs:
-      result: ${{ steps.record.outputs.result }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.publish.outputs.sha_tag }}
-          path: pinned
-
-      - name: Exchange with the preview tag
-        id: exchange
-        uses: ./pinned/actions/token
-        with:
-          app-id: ${{ env.PREVIEW_APP_ID }}
-          token-endpoint: ${{ needs.preview_url.outputs.deploy_url }}/api/token
-          audience: ${{ env.PREVIEW_AUDIENCE }}
-          protection-bypass: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
-
-      - name: Read metadata with the issued token
-        id: metadata
-        env:
-          GH_TOKEN: ${{ steps.exchange.outputs.access-token }}
-          SCOPE: ${{ steps.exchange.outputs.scope }}
-        run: |
-          set -euo pipefail
-          [ "$SCOPE" = "metadata:read" ]
-          gh api "repos/$GITHUB_REPOSITORY" --jq .full_name
-
-      - name: Record pin result
-        id: record
-        if: always()
-        env:
-          EXCHANGE: ${{ steps.exchange.outcome }}
-          METADATA: ${{ steps.metadata.outcome }}
-        run: |
-          if [ "$EXCHANGE" = success ] && [ "$METADATA" = success ]; then
-            echo "result=success" >> "$GITHUB_OUTPUT"
-          else
-            echo "result=failure" >> "$GITHUB_OUTPUT"
-          fi
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/scenario-actions-token.yml
+    with:
+      token-endpoint: ${{ needs.preview_url.outputs.deploy_url }}/api/token
+      audience: https://github-app-store-preview.vercel.app
+      target: pr-deploy
+      action-ref: ${{ needs.publish.outputs.sha_tag }}
+    secrets: inherit
 
   sanity:
     name: Record Sanity result
@@ -329,7 +301,7 @@ jobs:
           PREVIEW_URL: ${{ needs.preview_url.outputs.deploy_url }}
           SANITY_STATE: ${{ needs.sanity.outputs.state || needs.sanity.result }}
           SANITY_URL: ${{ needs.sanity.outputs.url }}
-          PIN_STATE: ${{ needs.pin.outputs.result || needs.pin.result }}
+          PIN_STATE: ${{ needs.pin.result }}
           PIN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
