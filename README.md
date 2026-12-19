@@ -286,7 +286,7 @@ OIDC **scenarios run in this repo** (`Sanity` / `sanity-tests` + `scenario-*`). 
 | `gh-app-tests/restricted-repo` | cross-repo deny / allow |
 | `gh-app-tests/public-repo` | public contrast |
 
-`Sanity` (`sanity-tests.yml`) is a **Vercel Deployment Check** (GitHub status context `Sanity` on the app-store project). On PRs it uses `pull_request` (fork-safe secret withholding) and waits for the Preview deployment URL. After this workflow is on `main`, Vercel also triggers it via `repository_dispatch` (`vercel.deployment.ready` / `success`) with the deployment URL in the payload. OIDC / bypass credentials are sent only when the deployed head is this repository (fork previews skip secret-bearing scenarios). Both paths publish a single `Sanity` commit status. Scenario jobs publish `report.json` / JUnit; actions scenarios exercise `./actions/token` + `./actions/cli`.
+`Sanity` (`sanity-tests.yml`) is a **Vercel Deployment Check** (GitHub status context `Sanity` on the app-store project). It does **not** run on fork PRs. On same-repo PRs it uses `pull_request` and waits for the Preview deployment URL. After this workflow is on `main`, Vercel also triggers it via `repository_dispatch` (`vercel.deployment.ready` / `success`). Only a trusted run whose summary succeeded may write the `Sanity` commit status. Vercel fork protection should keep fork PRs from deploying. Scenario jobs publish `report.json` / JUnit; actions scenarios exercise `./actions/token` + `./actions/cli`.
 
 ## Release
 

@@ -9,10 +9,10 @@ name: Sanity
 # - repository_dispatch (vercel.deployment.*) — once this file is on main; workflow +
 #   checkout are default-branch (trusted); payload supplies the deployment URL.
 #
-# Fork safety (finding app-store/9): never send OIDC / bypass credentials to a
-# fork-controlled Preview. Skip every secret-bearing scenario unless the head
-# repo is this repository (fail closed). On repository_dispatch, resolve the
-# token URL from this repo's GitHub Deployment for that SHA — not the payload URL.
+# Forks: do not run Sanity at all (no scenarios, no Sanity status write).
+# Vercel gitForkProtection should also skip Preview deploys for fork PRs.
+# On repository_dispatch, resolve the token URL from this repo's GitHub
+# Deployment for that SHA — not the payload URL.
 on:
   pull_request:
   repository_dispatch:
@@ -84,12 +84,21 @@ env:
 jobs:
   resolve:
     if: |
-      github.event_name != 'repository_dispatch' ||
       (
-        github.event.client_payload.project.name == 'app-store' &&
+        github.event_name != 'pull_request' ||
         (
-          github.event.action == 'vercel.deployment.ready' ||
-          github.event.action == 'vercel.deployment.success'
+          github.event.pull_request.head.repo.fork == false &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        )
+      ) &&
+      (
+        github.event_name != 'repository_dispatch' ||
+        (
+          github.event.client_payload.project.name == 'app-store' &&
+          (
+            github.event.action == 'vercel.deployment.ready' ||
+            github.event.action == 'vercel.deployment.success'
+          )
         )
       )
     runs-on: ubuntu-latest
@@ -425,11 +434,12 @@ jobs:
   Sanity:
     name: Sanity
     needs: [resolve, summary]
-    if: always() && needs.resolve.result == 'success'
+    # Only trusted runs may write the gating Sanity status (finding app-store/10).
+    if: always() && needs.resolve.result == 'success' && needs.resolve.outputs.trusted == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Vercel repository_dispatch status helper
-        if: github.event_name == 'repository_dispatch' && needs.resolve.outputs.trusted == 'true'
+        if: github.event_name == 'repository_dispatch'
         uses: vercel/repository-dispatch/actions/status@v1
         with:
           name: Sanity
@@ -439,15 +449,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.resolve.outputs.status_sha }}
-          TRUSTED: ${{ needs.resolve.outputs.trusted }}
           SUMMARY: ${{ needs.summary.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          if [ "$TRUSTED" != true ]; then
-            state=success
-            desc='Skipped for untrusted/fork preview (no OIDC credentials)'
-          elif [ "$SUMMARY" = success ]; then
+          if [ "$SUMMARY" = success ]; then
             state=success
             desc='OIDC sanity passed'
           else
@@ -458,5 +464,5 @@ jobs:
             -f state="$state" -f context='Sanity' -f description="$desc" -f target_url="$RUN_URL"
 
       - name: Require summary success
-        if: needs.resolve.outputs.trusted == 'true' && needs.summary.result != 'success'
+        if: needs.summary.result != 'success'
         run: exit 1
