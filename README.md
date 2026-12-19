@@ -286,7 +286,7 @@ OIDC **scenarios run in this repo** (`Sanity` / `sanity-tests` + `scenario-*`). 
 | `gh-app-tests/restricted-repo` | cross-repo deny / allow |
 | `gh-app-tests/public-repo` | public contrast |
 
-`Sanity` (`sanity-tests.yml`) runs on Vercel’s GitHub `deployment_status` when `environment=Preview` and `state=success`, using that deployment’s `environment_url` as the token endpoint (OIDC audience stays the stable preview audience). Scenario jobs (`scenario-happy_path`, …, `scenario-actions_token`, `scenario-actions_cli`) publish `report.json` / JUnit. The actions scenarios exercise local `./actions/token` + `./actions/cli`.
+`Sanity` (`sanity-tests.yml`) is a **Vercel Deployment Check** (GitHub check name `Sanity` on the app-store project). Vercel triggers it via `repository_dispatch` (`vercel.deployment.ready` / `vercel.deployment.success`) with the deployment URL in the payload; the workflow reports a single commit status named `Sanity` for Vercel to consume. Scenario jobs still publish `report.json` / JUnit; actions scenarios exercise `./actions/token` + `./actions/cli`. OIDC audience stays the stable preview/production audience.
 
 ## Release
 

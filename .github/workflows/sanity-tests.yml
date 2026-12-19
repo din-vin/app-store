@@ -1,14 +1,20 @@
 name: Sanity
 
-# Check group title: Sanity (workflow file: sanity-tests.yml).
-# OIDC scenario suite (fixtures in gh-app-tests) plus composite actions/token + actions/cli scenarios.
+# OIDC scenario suite (fixtures in gh-app-tests) + composite actions/token|cli.
 #
-# On Preview deploys: triggered by Vercel's GitHub Deployment status (environment=Preview,
-# state=success). Uses that status's environment_url — no poll loop. GITHUB_SHA is the deployed
-# commit, so PR checks attach to the PR head and checkout matches the Preview build.
+# Vercel Deployment Check: registered on the app-store project as GitHub check "Sanity".
+# Triggered by Vercel repository_dispatch (not pull_request). Reports a single commit
+# status named "Sanity" for Vercel to gate Preview/Production deployments.
+#
+# Note: repository_dispatch workflows load from the default branch. Merge this file to
+# main for deploy-triggered runs; workflow_dispatch / workflow_call still work from any ref.
 on:
-  # Vercel creates a GitHub Deployment + status for each Preview deploy.
-  deployment_status:
+  repository_dispatch:
+    types:
+      # After build, before production alias (Deployment Checks window).
+      - vercel.deployment.ready
+      # Preview (and auto-promoted prod) finished.
+      - vercel.deployment.success
   workflow_dispatch:
     inputs:
       target:
@@ -53,7 +59,7 @@ on:
       - 'scenarios/**'
 
 concurrency:
-  group: sanity-${{ github.event.deployment.sha || github.sha }}-${{ github.event_name }}
+  group: sanity-${{ github.event.client_payload.git.sha || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -61,7 +67,7 @@ permissions:
   contents: read
   actions: read
   deployments: read
-  statuses: read
+  statuses: write
 
 env:
   APP_ID: "6286622"
@@ -69,15 +75,18 @@ env:
   PREVIEW_AUDIENCE: https://github-app-store-preview.vercel.app
   PROD_TOKEN_ENDPOINT: https://github-app-manager.vercel.app/api/token
   PROD_AUDIENCE: https://github-app-manager.vercel.app
+  VERCEL_PROJECT_NAME: app-store
 
 jobs:
   resolve:
-    # Ignore pending/error statuses and non-Preview environments (e.g. Production).
     if: |
-      github.event_name != 'deployment_status' ||
+      github.event_name != 'repository_dispatch' ||
       (
-        github.event.deployment_status.state == 'success' &&
-        github.event.deployment.environment == 'Preview'
+        github.event.client_payload.project.name == 'app-store' &&
+        (
+          github.event.action == 'vercel.deployment.ready' ||
+          github.event.action == 'vercel.deployment.success'
+        )
       )
     runs-on: ubuntu-latest
     outputs:
@@ -86,7 +95,6 @@ jobs:
       audience: ${{ steps.out.outputs.audience }}
       target: ${{ steps.out.outputs.target }}
       deploy_url: ${{ steps.out.outputs.deploy_url }}
-      checkout_ref: ${{ steps.out.outputs.checkout_ref }}
     steps:
       - id: out
         env:
@@ -94,28 +102,35 @@ jobs:
           INPUT_TARGET: ${{ inputs.target || 'preview' }}
           INPUT_ENDPOINT: ${{ inputs.token-endpoint || '' }}
           INPUT_AUDIENCE: ${{ inputs.audience || '' }}
-          DEPLOY_SHA: ${{ github.event.deployment.sha || '' }}
-          DEPLOY_URL: ${{ github.event.deployment_status.environment_url || github.event.deployment_status.target_url || '' }}
-          DEPLOY_ENV: ${{ github.event.deployment.environment || '' }}
-          DEPLOY_STATE: ${{ github.event.deployment_status.state || '' }}
+          RD_URL: ${{ github.event.client_payload.url || '' }}
+          RD_ENV: ${{ github.event.client_payload.environment || '' }}
+          RD_SHA: ${{ github.event.client_payload.git.sha || '' }}
+          RD_PROJECT: ${{ github.event.client_payload.project.name || '' }}
+          RD_ACTION: ${{ github.event.action || '' }}
         run: |
           set -euo pipefail
           target="${INPUT_TARGET:-preview}"
           endpoint="${INPUT_ENDPOINT:-}"
           audience="${INPUT_AUDIENCE:-}"
           deploy_url=""
-          checkout_ref="${GITHUB_SHA}"
           echo "app_id=$APP_ID" >> "$GITHUB_OUTPUT"
 
-          if [ "$EVENT" = deployment_status ]; then
-            echo "deployment_status env=$DEPLOY_ENV state=$DEPLOY_STATE url=${DEPLOY_URL:-?} sha=${DEPLOY_SHA:-?}"
-            [ -n "$DEPLOY_URL" ] || { echo "::error::Preview deployment status has no environment_url"; exit 1; }
-            deploy_url="${DEPLOY_URL%/}"
+          if [ "$EVENT" = repository_dispatch ]; then
+            echo "repository_dispatch action=$RD_ACTION project=$RD_PROJECT env=$RD_ENV url=${RD_URL:-?} sha=${RD_SHA:-?}"
+            [ -n "$RD_URL" ] || { echo "::error::Vercel payload missing url"; exit 1; }
+            deploy_url="${RD_URL%/}"
             endpoint="$deploy_url/api/token"
-            audience="${audience:-$PREVIEW_AUDIENCE}"
-            target=pr-deploy
-            checkout_ref="${DEPLOY_SHA:-$GITHUB_SHA}"
-            echo "Using Vercel Preview deploy $deploy_url (sha=$checkout_ref)"
+            case "$(printf '%s' "$RD_ENV" | tr '[:upper:]' '[:lower:]')" in
+              production|prod)
+                audience="${audience:-$PROD_AUDIENCE}"
+                target=production
+                ;;
+              *)
+                audience="${audience:-$PREVIEW_AUDIENCE}"
+                target=pr-deploy
+                ;;
+            esac
+            echo "Using Vercel deploy $deploy_url (target=$target)"
           elif [ -n "$endpoint" ]; then
             target=custom
             audience="${audience:-$PREVIEW_AUDIENCE}"
@@ -132,7 +147,6 @@ jobs:
             echo "token_endpoint=$endpoint"
             echo "audience=$audience"
             echo "deploy_url=$deploy_url"
-            echo "checkout_ref=$checkout_ref"
           } >> "$GITHUB_OUTPUT"
 
   happy_path:
@@ -215,6 +229,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.client_payload.git.sha || github.sha }}
       - name: Download scenario results
         uses: actions/download-artifact@v8
         with:
@@ -240,3 +256,24 @@ jobs:
             test-results/report.json
             test-results/junit.xml
             test-results/scenarios/
+
+  # Single status Vercel Deployment Checks select (externalCheckName: Sanity).
+  Sanity:
+    name: Sanity
+    needs: [resolve, summary]
+    if: always() && needs.resolve.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report status to Vercel Deployment Checks
+        if: github.event_name == 'repository_dispatch'
+        uses: vercel/repository-dispatch/actions/status@v1
+        with:
+          name: Sanity
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Require summary success
+        if: needs.summary.result != 'success'
+        run: |
+          echo "::error::Sanity suite failed (summary=${{ needs.summary.result }})"
+          exit 1
+      - name: Passed
+        run: echo "Sanity passed for ${{ needs.resolve.outputs.deploy_url || needs.resolve.outputs.target }}"
