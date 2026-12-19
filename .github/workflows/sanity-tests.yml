@@ -36,7 +36,9 @@ on:
       VERCEL_AUTOMATION_BYPASS_SECRET:
         required: false
   pull_request:
+  # Branch pushes already covered by pull_request on open PRs — only run push on main.
   push:
+    branches: [main]
     paths:
       - '.github/workflows/sanity-tests.yml'
       - '.github/workflows/scenario-*.yml'
