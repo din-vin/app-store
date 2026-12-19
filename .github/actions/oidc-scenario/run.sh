@@ -63,6 +63,9 @@ form=(
 if [ -n "${REQUEST_PERMISSIONS}" ]; then
   form+=(--data-urlencode "permissions=$REQUEST_PERMISSIONS")
 fi
+if [ -n "${INSTALLATION_ID:-}" ]; then
+  form+=(--data-urlencode "installation_id=$INSTALLATION_ID")
+fi
 
 bypass_headers=()
 if [ -n "${VERCEL_AUTOMATION_BYPASS_SECRET:-}" ]; then

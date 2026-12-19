@@ -140,6 +140,7 @@ jobs:
         uses: ./actions/token
         with:
           app-id: ${{ env.CONTENTS_APP_ID }}
+          installation-id: "194564392"
           token-endpoint: ${{ matrix.token_endpoint }}
           audience: ${{ matrix.audience }}
           protection-bypass: ${{ matrix.bypass && secrets.VERCEL_AUTOMATION_BYPASS_SECRET || '' }}

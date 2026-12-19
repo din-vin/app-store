@@ -48,6 +48,10 @@ inputs:
     description: owner/repo for public contents checks
     required: false
     default: gh-app-tests/public-repo
+  installation-id:
+    description: GitHub App installation on the fixture org (gh-app-tests)
+    required: false
+    default: "194564392"
 outputs:
   status:
     description: passed or failed
@@ -77,4 +81,5 @@ runs:
         TARGET_REPO: ${{ inputs.target-repo }}
         OTHER_REPO: ${{ inputs.other-repo }}
         PUBLIC_REPO: ${{ inputs.public-repo }}
+        INSTALLATION_ID: ${{ inputs.installation-id }}
       run: bash "${{ github.action_path }}/run.sh"
