@@ -186,10 +186,10 @@ jobs:
             set -euo pipefail
             gh api "repos/$GITHUB_REPOSITORY" --jq .full_name
 
-  # Each remote workflow is its own job (PR check). Jobs inside that remote run are
-  # also mirrored as Check Runs on the PR head so they light up as they finish.
+  # Waiters for remote oidc-tests. Check Runs on the PR head use the same names as
+  # in oidc-tests (scenario-*, action-token-private-*), plus the suite report table.
   remote_test:
-    name: remote / ${{ matrix.id }}
+    name: ${{ matrix.name }}
     needs: resolve
     if: needs.resolve.outputs.run_remote == 'true'
     runs-on: ubuntu-latest
@@ -197,13 +197,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - id: oidc-suite
+          - name: oidc-suite
             workflow: suite.yml
             poll_seconds: "8"
-          - id: private-allow
+          - name: action-token-private-allow
             workflow: action-token-private-allow.yml
             poll_seconds: "5"
-          - id: private-deny
+          - name: action-token-private-deny
             workflow: action-token-private-deny.yml
             poll_seconds: "5"
     steps:
@@ -222,7 +222,6 @@ jobs:
             --workflow "${{ matrix.workflow }}" \
             --ref main \
             --sha "${{ needs.resolve.outputs.head_sha }}" \
-            --name-prefix "oidc / ${{ matrix.id }}" \
             --input "token-endpoint=${{ needs.resolve.outputs.token_endpoint }}" \
             --input "audience=${{ needs.resolve.outputs.audience }}" \
             --poll-seconds "${{ matrix.poll_seconds }}"

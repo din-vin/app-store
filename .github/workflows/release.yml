@@ -60,7 +60,6 @@ jobs:
             --workflow "$OIDC_SUITE_WORKFLOW" \
             --ref main \
             --sha "$GITHUB_SHA" \
-            --name-prefix "oidc-suite" \
             --input target=preview \
             --poll-seconds 8
 
