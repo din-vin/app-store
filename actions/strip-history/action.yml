@@ -24,7 +24,7 @@ runs:
       run: |
         set -euo pipefail
         [[ -s "$INPUT_SECRET_FILE" ]] || exit 0
-        python3 - "$GITHUB_WORKSPACE" "$INPUT_SECRET_FILE" "$INPUT_FINDINGS_FILE" <<'PY'
+        python3 -I - "$GITHUB_WORKSPACE" "$INPUT_SECRET_FILE" "$INPUT_FINDINGS_FILE" <<'PY'
         import os, subprocess, sys
 
         root, secret_path, findings_path = sys.argv[1:]
@@ -32,7 +32,7 @@ runs:
         strip_path = os.path.join(scratch, "strip-indexed.py")
         with open(strip_path, "w") as handle:
             handle.write(
-                "#!/usr/bin/env python3\n"
+                "#!/usr/bin/env -S python3 -I\n"
                 "import os, subprocess\n"
                 "path = os.environ.get('SECRET_FILE', '')\n"
                 "needles = [item for item in open(path, 'rb').read().split(b'\\0') if len(item) >= 8]\n"
@@ -67,7 +67,7 @@ runs:
         subprocess.check_call(
             [
                 "git", "filter-branch", "-f",
-                "--index-filter", f"python3 {strip_path}",
+                "--index-filter", f"python3 -I {strip_path}",
                 "--env-filter", 'export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"; export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"; export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"',
                 branch,
             ],

@@ -20,7 +20,7 @@ runs:
       run: |
         set -euo pipefail
         [[ -s "$INPUT_SECRET_FILE" ]] || exit 0
-        python3 - "$GITHUB_WORKSPACE" "$INPUT_SECRET_FILE" <<'PY'
+        python3 -I - "$GITHUB_WORKSPACE" "$INPUT_SECRET_FILE" <<'PY'
         import os, subprocess, sys
 
         root, secret_path = sys.argv[1:]

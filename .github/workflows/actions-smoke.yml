@@ -135,8 +135,10 @@ jobs:
           set -e
           [ $code -ne 0 ] || { echo "unexpected private contents access: $out"; exit 1; }
           echo "correctly denied private contents"
+      # gh-token-tests (6286622) exists in preview DB only — skip on production.
       - name: Contents exchange (fixture private-repo)
         id: contents
+        if: matrix.name != 'production'
         uses: ./actions/token
         with:
           app-id: ${{ env.CONTENTS_APP_ID }}
@@ -145,6 +147,7 @@ jobs:
           audience: ${{ matrix.audience }}
           protection-bypass: ${{ matrix.bypass && secrets.VERCEL_AUTOMATION_BYPASS_SECRET || '' }}
       - name: Private contents allow
+        if: matrix.name != 'production'
         env:
           GH_TOKEN: ${{ steps.contents.outputs.access-token }}
           SCOPE: ${{ steps.contents.outputs.scope }}

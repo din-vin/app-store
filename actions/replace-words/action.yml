@@ -29,7 +29,7 @@ runs:
         INPUT_REPLACEMENTS: ${{ inputs.replacements }}
       run: |
         set -euo pipefail
-        python3 - "$GITHUB_WORKSPACE" <<'PY'
+        python3 -I - "$GITHUB_WORKSPACE" <<'PY'
         import os, sys
 
         root = sys.argv[1]

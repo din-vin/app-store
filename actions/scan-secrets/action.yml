@@ -32,7 +32,7 @@ runs:
         INPUT_WRITE_FINDINGS: ${{ inputs.write-findings }}
       run: |
         set -euo pipefail
-        python3 - "$GITHUB_WORKSPACE" "$INPUT_WRITE_FINDINGS" <<'PY'
+        python3 -I - "$GITHUB_WORKSPACE" "$INPUT_WRITE_FINDINGS" <<'PY'
         import base64, hashlib, json, os, re, sys
 
         root, write_findings = sys.argv[1], sys.argv[2].lower() == "true"
