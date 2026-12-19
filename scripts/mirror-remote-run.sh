@@ -64,30 +64,38 @@ local_gh() {
 
 # Map remote job names to oidc-tests-style check titles.
 #   "happy_path / happy_path" → "scenario-happy_path"
-#   "allow_private_read"      → "action-token-private-allow" when workflow matches
+#   "allow_private_read"      → "action-token-private-allow"
 display_name_for_job() {
   local job_name="$1"
-  local id=""
-
-  if [[ "$job_name" =~ ^([a-z0-9_]+)[[:space:]]*/[[:space:]]*\1$ ]]; then
-    id="${BASH_REMATCH[1]}"
-    echo "scenario-${id}"
-    return
-  fi
+  local left right
 
   case "$job_name" in
     allow_private_read) echo "action-token-private-allow"; return ;;
     deny_private_read) echo "action-token-private-deny"; return ;;
+    resolve|summary) echo "$job_name"; return ;;
   esac
 
-  # Reusable workflow noise: "scenario-happy_path / happy_path" → scenario-happy_path
-  if [[ "$job_name" =~ ^(scenario-[a-z0-9_]+) ]]; then
-    echo "${BASH_REMATCH[1]}"
+  # Reusable workflow job: "foo / foo" or "scenario-foo / foo"
+  if [[ "$job_name" == *" / "* ]]; then
+    left="${job_name%% / *}"
+    right="${job_name#* / }"
+    if [[ "$left" == "$right" ]]; then
+      echo "scenario-${left}"
+      return
+    fi
+    if [[ "$left" == scenario-* && "$left" == "scenario-${right}" ]]; then
+      echo "$left"
+      return
+    fi
+    if [[ "$left" == scenario-* ]]; then
+      echo "$left"
+      return
+    fi
+    echo "scenario-${left}"
     return
   fi
 
-  # Fallback: first path segment
-  echo "${job_name%% /*}"
+  echo "$job_name"
 }
 
 check_title() {
