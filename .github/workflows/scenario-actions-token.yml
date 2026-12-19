@@ -60,11 +60,10 @@ jobs:
         if: ${{ inputs.action-ref != '' }}
         with:
           ref: ${{ inputs.action-ref }}
-          path: pinned
 
       - name: Metadata exchange (actions/token)
         id: meta
-        uses: ${{ inputs.action-ref != '' && './pinned/actions/token' || './actions/token' }}
+        uses: ./actions/token
         with:
           app-id: ${{ env.META_APP_ID }}
           token-endpoint: ${{ inputs.token-endpoint || env.TOKEN_ENDPOINT }}
@@ -93,7 +92,7 @@ jobs:
       - name: Contents exchange (fixture private-repo)
         id: contents
         if: ${{ (inputs.target || 'preview') != 'production' }}
-        uses: ${{ inputs.action-ref != '' && './pinned/actions/token' || './actions/token' }}
+        uses: ./actions/token
         with:
           app-id: ${{ env.CONTENTS_APP_ID }}
           installation-id: "194564392"
