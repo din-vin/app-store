@@ -70,7 +70,10 @@ on:
       - 'scenarios/**'
 
 concurrency:
-  group: sanity-${{ github.event.client_payload.git.sha || github.event.pull_request.head.sha || github.sha }}
+  # Keep pull_request and repository_dispatch in separate groups. They share the
+  # same commit SHA, and cancel-in-progress would otherwise abort the PR run as
+  # soon as Vercel dispatches the deployment event.
+  group: sanity-${{ github.event_name }}-${{ github.event.client_payload.git.sha || github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
 
 permissions:
