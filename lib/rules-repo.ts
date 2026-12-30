@@ -24,6 +24,8 @@ const DIRECTORY = 'apps'
 const REPOSITORY = /^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/
 /** How long a change to the repository can take to reach a running instance. */
 const LISTING_TTL_MS = 30_000
+const MAX_DIRECTORY_ENTRIES = 1000
+const MAX_BLOB_READS = 8
 
 /** RULES_REPO is `owner/repo`; RULES_APP_ID is the stored GitHub App that may read it. */
 export function rulesRepo(env: ProxyEnv): RulesRepo | undefined {
@@ -101,12 +103,34 @@ export function toRulesFile(app: { name: string; ownerLogin: string }, rules: Wo
 }
 
 type Entry = { name: string; type: string; sha: string }
-type Listing = { files: Map<string, string>; token: string }
+type BlobRead = { promise: Promise<string>; failed: boolean }
+type Listing = { files: Map<string, string>; token: string; blobs: Map<string, BlobRead> }
+type CachedListing = { listing: Promise<Listing>; expiresAt: number; value?: Listing }
 
-const listings = new Map<string, { listing: Promise<Listing>; expiresAt: number }>()
-const blobs = new Map<string, string>()
+const listings = new Map<string, CachedListing>()
+let activeBlobReads = 0
+const waitingBlobReads: (() => void)[] = []
 
-async function readListing(repo: RulesRepo, loadKey: () => Promise<AppKey>): Promise<Listing> {
+/** Bound refresh work across all scans, not just the reads started by one request. */
+async function readBlob(repo: RulesRepo, sha: string, token: string): Promise<string> {
+  await new Promise<void>((resolve) => {
+    const start = () => {
+      activeBlobReads++
+      resolve()
+    }
+    if (activeBlobReads < MAX_BLOB_READS) start()
+    else waitingBlobReads.push(start)
+  })
+  try {
+    const blob = await githubGet<{ content: string }>(`/repos/${repo.repository}/git/blobs/${sha}`, token)
+    return Buffer.from(blob.content, 'base64').toString('utf8')
+  } finally {
+    activeBlobReads--
+    waitingBlobReads.shift()?.()
+  }
+}
+
+async function readListing(repo: RulesRepo, loadKey: () => Promise<AppKey>, previous?: Listing): Promise<Listing> {
   const [owner, name] = repo.repository.split('/')
   const reader: AppConfig = { appId: repo.appId, workflows: [], installationOwner: owner }
   const token = await getInstallationToken(reader, await loadKey(), '', {
@@ -121,7 +145,7 @@ async function readListing(repo: RulesRepo, loadKey: () => Promise<AppKey>): Pro
   )
   if (!Array.isArray(entries)) throw new Error(`${DIRECTORY} is not a directory`)
   // GitHub cuts a longer listing short, which would look like missing files.
-  if (entries.length >= 1000) throw new Error(`${DIRECTORY} holds too many files`)
+  if (entries.length >= MAX_DIRECTORY_ENTRIES) throw new Error(`${DIRECTORY} holds too many files`)
   const files = new Map<string, string>()
   for (const entry of entries) {
     if (/^\d+\.ya?ml$/.test(entry.name) && (entry.type !== 'file' || entry.name.endsWith('.yml'))) {
@@ -129,19 +153,35 @@ async function readListing(repo: RulesRepo, loadKey: () => Promise<AppKey>): Pro
     }
     files.set(entry.name, entry.sha)
   }
-  return { files, token }
+  // Retain every admitted blob, but drop removed/replaced SHAs on refresh. Unlike a size-based
+  // eviction cache, a scan cannot evict the very files that the next scan will need again.
+  const blobs = new Map<string, BlobRead>()
+  for (const sha of files.values()) {
+    const hit = previous?.blobs.get(sha)
+    if (hit && !hit.failed) blobs.set(sha, hit)
+  }
+  return { files, token, blobs }
 }
 
 function listing(repo: RulesRepo, loadKey: () => Promise<AppKey>): Promise<Listing> {
   const cacheKey = `${repo.appId}:${repo.repository}@${repo.ref}`
   const hit = listings.get(cacheKey)
   if (hit && hit.expiresAt > Date.now()) return hit.listing
-  const entry = { listing: readListing(repo, loadKey), expiresAt: Date.now() + LISTING_TTL_MS }
+  // A slow refresh must remain shared even if it takes longer than the normal TTL.
+  const entry: CachedListing = { listing: readListing(repo, loadKey, hit?.value), expiresAt: Infinity }
   listings.set(cacheKey, entry)
-  entry.listing.catch(() => {
-    // Retry soon, but not on every request.
-    entry.expiresAt = Math.min(entry.expiresAt, Date.now() + 5_000)
-  })
+  entry.listing.then(
+    (value) => {
+      entry.value = value
+      entry.expiresAt = Date.now() + LISTING_TTL_MS
+    },
+    () => {
+      // Retry soon, but not on every request. Keep the last snapshot only for blob reuse;
+      // a failed listing itself still denies, never serves stale authorization rules.
+      entry.value = hit?.value
+      entry.expiresAt = Date.now() + 5_000
+    },
+  )
   return entry.listing
 }
 
@@ -153,16 +193,19 @@ export async function loadRepoRules(
 ): Promise<WorkflowRule[] | undefined> {
   let text: string | undefined
   try {
-    const { files, token } = await listing(repo, loadKey)
-    const sha = files.get(`${app.appId}.yaml`)
+    const snapshot = await listing(repo, loadKey)
+    const sha = snapshot.files.get(`${app.appId}.yaml`)
     if (!sha) return undefined
-    text = blobs.get(sha)
-    if (text === undefined) {
-      const blob = await githubGet<{ content: string }>(`/repos/${repo.repository}/git/blobs/${sha}`, token)
-      text = Buffer.from(blob.content, 'base64').toString('utf8')
-      if (blobs.size >= 500) blobs.clear()
-      blobs.set(sha, text)
+    let blob = snapshot.blobs.get(sha)
+    if (!blob) {
+      blob = { promise: readBlob(repo, sha, snapshot.token), failed: false }
+      snapshot.blobs.set(sha, blob)
+      const pending = blob
+      // Cache failures for this listing too: unrelated requests must not amplify an outage.
+      // A fresh listing retries failed reads, while successful immutable blobs are retained.
+      pending.promise.catch(() => { pending.failed = true })
     }
+    text = await blob.promise
   } catch (error) {
     throw new ConfigError(
       `Cannot read rules from ${repo.repository}: ${error instanceof Error ? error.message : error}`,
