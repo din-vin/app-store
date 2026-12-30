@@ -1,4 +1,5 @@
 import { getGithubIdentity } from '@/lib/github-identity'
+import { kmsEnabled } from '@/lib/vercel-kms'
 import { NewAppForm } from '@/components/new-app-form'
 
 const ERRORS: Record<string, string> = {
@@ -15,8 +16,8 @@ export default async function NewAppPage({ searchParams }: { searchParams: Promi
       <div className="flex flex-col gap-2">
         <h1 className="text-2xl font-semibold tracking-tight">Create a GitHub App</h1>
         <p className="text-pretty text-sm leading-relaxed text-muted-foreground">
-          We send GitHub an app manifest. After you confirm on GitHub, its credentials are encrypted and stored here,
-          and you are taken to install the app.
+          We send GitHub an app manifest. After you confirm on GitHub, {kmsEnabled() ? 'its private key goes into Vercel KMS' : 'its credentials are encrypted and stored here'}, and
+          you are taken to install the app.
         </p>
       </div>
       {error && ERRORS[error] && (

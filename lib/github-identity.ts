@@ -3,8 +3,9 @@ import { notFound, redirect } from 'next/navigation'
 import { eq } from 'drizzle-orm'
 import { auth0 } from '@/lib/auth0'
 import { getGithubTokenForAuth0User } from '@/lib/auth0-management'
-import { db } from '@/lib/db'
+import { db, ensureSchema } from '@/lib/db'
 import { githubApps } from '@/lib/db/schema'
+import { githubGet } from '@/lib/github-api'
 import { syncAppOwner } from '@/lib/app-owner-sync'
 
 const GITHUB_HEADERS = {
@@ -13,14 +14,7 @@ const GITHUB_HEADERS = {
   'user-agent': 'github-oidc-app-proxy',
 }
 
-export async function githubGet<T>(path: string, token: string): Promise<T> {
-  const res = await fetch(`https://api.github.com${path}`, {
-    headers: { ...GITHUB_HEADERS, authorization: `Bearer ${token}` },
-    cache: 'no-store',
-  })
-  if (!res.ok) throw new Error(`GitHub ${path} responded ${res.status}`)
-  return res.json() as Promise<T>
-}
+export { githubGet }
 
 export const getSession = cache(async () => auth0.getSession())
 
@@ -244,6 +238,7 @@ export function canManageApp(identity: GithubIdentity, app: { ownerLogin: string
 }
 
 export async function listManagedApps(identity: GithubIdentity) {
+  await ensureSchema()
   const stored = await db.select().from(githubApps).orderBy(githubApps.createdAt)
   const results = await Promise.allSettled(stored.map(syncAppOwner))
   return results.flatMap((result) =>
@@ -255,6 +250,7 @@ export async function listManagedApps(identity: GithubIdentity) {
 export async function requireManagedApp(appId: string) {
   if (!/^\d+$/.test(appId)) notFound()
   const identity = await getGithubIdentity()
+  await ensureSchema()
   const [stored] = await db.select().from(githubApps).where(eq(githubApps.appId, appId))
   const app = stored && (await syncAppOwner(stored))
   if (!app || !canManageApp(identity, app)) notFound()

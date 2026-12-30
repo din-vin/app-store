@@ -103,7 +103,7 @@ export const POST = withErrorHandling(async (req: Request) => {
   let issued: { token: string; expiresAt: number; permissions: Permissions }
   try {
     issued = await withSpan('gh_proxy.installation_token', { 'gh_proxy.app_id': appId }, () =>
-      getInstallationAccessToken(caller.config, caller.privateKey, caller.claims.repository, grant, installationId),
+      getInstallationAccessToken(caller.config, caller.key, caller.claims.repository, grant, installationId),
     )
   } catch (err) {
     if (err instanceof GithubApiError) {

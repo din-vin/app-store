@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { and, eq, gt } from 'drizzle-orm'
 import { auth0 } from '@/lib/auth0'
-import { db } from '@/lib/db'
+import { db, ensureSchema } from '@/lib/db'
 import { githubApps, manifestStates } from '@/lib/db/schema'
 import { encryptSecret, secretContext } from '@/lib/crypto'
+import { importGitHubAppKey, kmsEnabled } from '@/lib/vercel-kms'
 import type { Permissions } from '@/lib/github-app'
 import { log, setSpanAttributes } from '@/lib/telemetry'
 
@@ -78,6 +79,18 @@ export async function GET(request: NextRequest) {
     return back('owner')
   }
 
+  // GitHub hands the key out once. If KMS refuses it, keep it encrypted here and say so on the app's page,
+  // where it can be moved to KMS later, rather than leave an app nobody has a key for.
+  let kmsIssuerId: string | null = null
+  if (kmsEnabled()) {
+    try {
+      kmsIssuerId = await importGitHubAppKey(appId, app.pem)
+    } catch (error) {
+      log('error', 'setup kms import failed', { appId, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  await ensureSchema()
   await db.insert(githubApps).values({
     appId,
     slug: app.slug,
@@ -90,13 +103,15 @@ export async function GET(request: NextRequest) {
     webhookSecretEnc: app.webhook_secret
       ? encryptSecret(app.webhook_secret, secretContext(appId, 'webhook_secret'))
       : null,
-    privateKeyEnc: encryptSecret(app.pem, secretContext(appId, 'private_key')),
+    privateKeyEnc: kmsIssuerId ? '' : encryptSecret(app.pem, secretContext(appId, 'private_key')),
+    kmsIssuerId,
     permissions: app.permissions,
     presets: pending.presets,
     createdBy: userId,
   })
 
-  setSpanAttributes({ 'setup.outcome': 'created' })
+  setSpanAttributes({ 'setup.outcome': 'created', 'setup.key_store': kmsIssuerId ? 'kms' : 'database' })
   log('info', 'setup github app stored', { appId, owner: app.owner.login })
+  if (kmsEnabled() && !kmsIssuerId) return NextResponse.redirect(new URL(`/apps/${appId}`, request.url))
   return NextResponse.redirect(`${app.html_url}/installations/new`)
 }
