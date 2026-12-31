@@ -4,7 +4,7 @@ import { sign } from 'hono/utils/jwt/jwt'
 import { db, ensureSchema } from '@/lib/db'
 import { githubApps, workflowRules } from '@/lib/db/schema'
 import { storedAppKey, type AppKey } from '@/lib/app-key'
-import { loadRepoRules, rulesRepo } from '@/lib/rules-repo'
+import { loadRepoRules, rulesRepo, type RulesRepo } from '@/lib/rules-repo'
 import { signJwtWithKms } from '@/lib/vercel-kms'
 
 export const DEFAULT_GITHUB_OIDC_ISSUER = 'https://token.actions.githubusercontent.com'
@@ -275,11 +275,14 @@ export async function repoRules(
 ): Promise<WorkflowRule[] | undefined> {
   const repo = rulesRepo(env)
   if (!repo) return undefined
-  return loadRepoRules(repo, app, async () => {
-    const [reader] = await db.select().from(githubApps).where(eq(githubApps.appId, repo.appId))
-    if (!reader) throw new ConfigError(`RULES_APP_ID ${repo.appId} is not a stored GitHub App`)
-    return storedAppKey(reader)
-  })
+  return loadRepoRules(repo, app, () => rulesReaderKey(repo))
+}
+
+/** The key of the app that reads the rules repository. */
+export async function rulesReaderKey(repo: RulesRepo): Promise<AppKey> {
+  const [reader] = await db.select().from(githubApps).where(eq(githubApps.appId, repo.appId))
+  if (!reader) throw new ConfigError(`RULES_APP_ID ${repo.appId} is not a stored GitHub App`)
+  return storedAppKey(reader)
 }
 
 export async function resolveApp(appId: string, env: ProxyEnv): Promise<ResolvedApp | undefined> {

@@ -107,14 +107,25 @@ type Snapshot = { files: Map<string, string>; texts: Map<string, Promise<string>
 
 const snapshots = new Map<string, { snapshot: Promise<Snapshot>; expiresAt: number }>()
 
-async function readSnapshot(repo: RulesRepo, loadKey: () => Promise<AppKey>, previous?: Snapshot): Promise<Snapshot> {
+/** A token that can only read the rules repository. */
+async function readerToken(repo: RulesRepo, loadKey: () => Promise<AppKey>): Promise<string> {
   const [owner, name] = repo.repository.split('/')
   const reader: AppConfig = { appId: repo.appId, workflows: [], installationOwner: owner }
-  const token = await getInstallationToken(reader, await loadKey(), '', {
+  return getInstallationToken(reader, await loadKey(), '', {
     repositories: [name],
     permissions: { contents: 'read' },
     installations: '*',
   })
+}
+
+/** GitHub's ID for the rules repository, which a repository that later takes over its name does not have. */
+export async function rulesRepoId(repo: RulesRepo, loadKey: () => Promise<AppKey>): Promise<string> {
+  const { id } = await githubGet<{ id: number }>(`/repos/${repo.repository}`, await readerToken(repo, loadKey))
+  return String(id)
+}
+
+async function readSnapshot(repo: RulesRepo, loadKey: () => Promise<AppKey>, previous?: Snapshot): Promise<Snapshot> {
+  const token = await readerToken(repo, loadKey)
   // Listing the directory tells "no file for this app" apart from "cannot read the repository".
   const entries = await githubGet<Entry[]>(
     `/repos/${repo.repository}/contents/${DIRECTORY}?ref=${encodeURIComponent(repo.ref)}`,

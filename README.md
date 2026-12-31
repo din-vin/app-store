@@ -314,6 +314,15 @@ workflows:
 - **Anyone who can push to that branch decides who gets tokens.** Protect it.
 - The app's page shows its current rules as a file, ready to commit.
 
+### Moving existing rules and keys
+
+A workflow on the `RULES_REF` branch of the rules repository, started by hand, can move what is still in the database. It authenticates with its OIDC token as a Bearer token, like the installation endpoints. `owners` names the accounts whose apps are included.
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /api/rules-repo/export?owners=acme` | Returns a rules file for each app that has database rules and no file yet, and says where each app's key is. Rules that grant nothing today and can't be written to a file are listed under `skipped`. |
+| `POST /api/rules-repo/move-keys?owners=acme` | Moves each app's key into Vercel KMS, the same way as the button on its page. An app that fails keeps its stored key. Safe to run again. |
+
 ## CI smoke URLs
 
 OIDC **scenarios run in this repo** (`Sanity` / `sanity-tests` + `scenario-*`). `gh-app-tests` only provides fixture repos:

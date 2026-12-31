@@ -3,11 +3,8 @@
 import { revalidatePath } from 'next/cache'
 import { and, eq } from 'drizzle-orm'
 import { db, ensureSchema } from '@/lib/db'
-import { githubApps, workflowRules } from '@/lib/db/schema'
-import { storedAppKey } from '@/lib/app-key'
-import { githubGet } from '@/lib/github-api'
-import { log } from '@/lib/telemetry'
-import { importGitHubAppKey, kmsKeyName } from '@/lib/vercel-kms'
+import { workflowRules } from '@/lib/db/schema'
+import { moveAppKeyToKms } from '@/lib/migrate'
 import { requireManagedApp } from '@/lib/github-identity'
 import {
   ConfigError,
@@ -17,7 +14,6 @@ import {
   asPermissions,
   asRepositoryIds,
   asRepositories,
-  createAppJwt,
   repoRules,
   type CallerFilter,
   type InstallationFilter,
@@ -141,33 +137,10 @@ export async function deleteRule(appId: string, formData: FormData) {
 
 export type MoveKeyState = { error?: string }
 
-/** Moves an app's key from the database into Vercel KMS. The stored copy goes only once GitHub accepts the KMS key. */
 export async function moveKeyToKms(appId: string, _prev: MoveKeyState): Promise<MoveKeyState> {
   const { app } = await requireManagedApp(appId)
-  const key = storedAppKey(app)
-  if (!('pem' in key)) return {}
-
-  let kmsIssuerId: string
-  try {
-    kmsIssuerId = await importGitHubAppKey(appId, key.pem)
-  } catch (error) {
-    log('error', 'kms import failed', { appId, error: error instanceof Error ? error.message : String(error) })
-    return {
-      error: `Vercel KMS did not take the key, so nothing changed. If ${kmsKeyName(appId)} already exists there, delete it first.`,
-    }
-  }
-  try {
-    const accepted = await githubGet<{ id: number }>('/app', await createAppJwt(appId, { kmsIssuerId }))
-    if (String(accepted.id) !== appId) throw new Error(`GitHub answered for app ${accepted.id}`)
-  } catch (error) {
-    log('error', 'kms key check failed', { appId, error: error instanceof Error ? error.message : String(error) })
-    return {
-      error: `The key could not sign from Vercel KMS, so nothing changed. Delete ${kmsKeyName(appId)} there and try again.`,
-    }
-  }
-
-  await db.update(githubApps).set({ kmsIssuerId, privateKeyEnc: '' }).where(eq(githubApps.appId, appId))
-  log('info', 'app key moved to kms', { appId })
+  const { error } = await moveAppKeyToKms(app)
+  if (error) return { error }
   revalidatePath(`/apps/${appId}`)
   return {}
 }
