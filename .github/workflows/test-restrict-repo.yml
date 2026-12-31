@@ -1,4 +1,4 @@
-name: scenario-sudo_mode
+name: "test: restrict repo"
 on:
   workflow_call:
     inputs:
@@ -38,32 +38,32 @@ env:
   AUDIENCE: https://github-app-store-preview.vercel.app
 
 jobs:
-  sudo_mode:
+  restrict_repo:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Sudo / all_permissions exchange
+      - name: Token restricted to private-repo; restricted-repo denied
         id: scenario
         uses: ./.github/actions/oidc-scenario
         with:
-          scenario-id: sudo_mode
-          scenario-name: Sudo / all_permissions exchange
+          scenario-id: restrict_repo
+          scenario-name: Token restricted to private-repo; restricted-repo denied
           app-id: ${{ inputs.app-id || env.APP_ID }}
           token-endpoint: ${{ inputs.token-endpoint || env.TOKEN_ENDPOINT }}
           audience: ${{ inputs.audience || env.AUDIENCE }}
           vercel-bypass-secret: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
           expect-exchange: success
+          expect-scope: "contents:read metadata:read"
 
 
-          request-permissions: all
-          allow-action: create_issue,read_other_repo
-          deny-action: none
+          allow-action: read_contents
+          deny-action: read_other_repo
           target-repo: gh-app-tests/private-repo
           other-repo: gh-app-tests/restricted-repo
       - name: Upload scenario result
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: scenario-sudo_mode
-          path: test-results/scenarios/sudo_mode.json
+          name: scenario-restrict_repo
+          path: test-results/scenarios/restrict_repo.json
           if-no-files-found: error

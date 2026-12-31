@@ -35,7 +35,7 @@ def ref(workflow_file: str) -> str:
 # repositories     = installation repos the issued token may access (fixtures).
 RULES = [
     {
-        "job_workflow_ref": ref("scenario-happy-path.yml"),
+        "job_workflow_ref": ref("test-happy-path.yml"),
         "repositories": ["private-repo"],
         "repository_ids": [CALLER_REPO_ID],
         "permissions": {"contents": "write", "issues": "write", "metadata": "read"},
@@ -43,7 +43,7 @@ RULES = [
         "callers": "owner",
     },
     {
-        "job_workflow_ref": ref("scenario-cleanup-issues.yml"),
+        "job_workflow_ref": ref("test-cleanup-issues.yml"),
         "repositories": ["private-repo"],
         "repository_ids": [CALLER_REPO_ID],
         "permissions": {"contents": "write", "issues": "write", "metadata": "read"},
@@ -51,7 +51,7 @@ RULES = [
         "callers": "owner",
     },
     {
-        "job_workflow_ref": ref("scenario-restrict-permissions.yml"),
+        "job_workflow_ref": ref("test-restrict-permissions.yml"),
         "repositories": ["private-repo"],
         "repository_ids": [CALLER_REPO_ID],
         "permissions": {"metadata": "read"},
@@ -59,7 +59,7 @@ RULES = [
         "callers": "owner",
     },
     {
-        "job_workflow_ref": ref("scenario-restrict-repo.yml"),
+        "job_workflow_ref": ref("test-restrict-repo.yml"),
         "repositories": ["private-repo"],
         "repository_ids": [CALLER_REPO_ID],
         "permissions": {"contents": "read", "metadata": "read"},
@@ -67,7 +67,7 @@ RULES = [
         "callers": "owner",
     },
     {
-        "job_workflow_ref": ref("scenario-cross-repo-allow.yml"),
+        "job_workflow_ref": ref("test-cross-repo-allow.yml"),
         "repositories": ["private-repo", "restricted-repo"],
         "repository_ids": [CALLER_REPO_ID],
         "permissions": {"contents": "read", "metadata": "read"},
@@ -75,7 +75,7 @@ RULES = [
         "callers": "owner",
     },
     {
-        "job_workflow_ref": ref("scenario-sudo-mode.yml"),
+        "job_workflow_ref": ref("test-sudo-mode.yml"),
         "repositories": ["private-repo", "restricted-repo"],
         "repository_ids": [CALLER_REPO_ID],
         "permissions": {},
@@ -84,7 +84,7 @@ RULES = [
     },
     # composite actions/token contents probe (6286622)
     {
-        "job_workflow_ref": ref("scenario-actions-token.yml"),
+        "job_workflow_ref": ref("test-actions-token.yml"),
         "repositories": ["private-repo"],
         "repository_ids": [CALLER_REPO_ID],
         "permissions": {"contents": "read", "metadata": "read"},
@@ -94,7 +94,7 @@ RULES = [
     },
     # composite actions/token + actions/cli metadata (6220512)
     {
-        "job_workflow_ref": ref("scenario-actions-token.yml"),
+        "job_workflow_ref": ref("test-actions-token.yml"),
         "repositories": ["app-store"],
         "repository_ids": [CALLER_REPO_ID],
         "permissions": {"metadata": "read"},
@@ -103,7 +103,7 @@ RULES = [
         "app_id": META_APP,
     },
     {
-        "job_workflow_ref": ref("scenario-actions-cli.yml"),
+        "job_workflow_ref": ref("test-actions-cli.yml"),
         "repositories": ["app-store"],
         "repository_ids": [CALLER_REPO_ID],
         "permissions": {"metadata": "read"},

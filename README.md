@@ -334,7 +334,7 @@ A workflow on the `RULES_REF` branch of the rules repository, started by hand, c
 
 ## CI smoke URLs
 
-OIDC **scenarios run in this repo** (`Sanity` / `sanity-tests` + `scenario-*`). `gh-app-tests` only provides fixture repos:
+OIDC **scenarios run in this repo** (`test-sanity.yml` and the other `test-*.yml` workflows). `gh-app-tests` only provides fixture repos:
 
 | Fixture | Role |
 | --- | --- |
@@ -344,14 +344,14 @@ OIDC **scenarios run in this repo** (`Sanity` / `sanity-tests` + `scenario-*`). 
 
 Vercel already creates a **GitHub Deployment** for each deploy: environment `Preview` or `Production` (same names as Vercel) and `environment_url` set to the Vercel URL.
 
-`Sanity` (`sanity-tests.yml`) waits for that GitHub Deployment, tests the Vercel URL, and writes the check result back onto the same deployment (`log_url` = the Actions run). It still publishes the `Sanity` commit status used as the Vercel Deployment Check. Jobs that need an environment use GitHub `Preview` / `Production` with `deployment: false`, so Actions does not create a second deployment. Fork PRs are skipped. Scenario jobs publish `report.json` / JUnit; actions scenarios exercise `./actions/token` + `./actions/cli`.
+`Sanity` (`test-sanity.yml`) waits for that GitHub Deployment, tests the Vercel URL, and writes the check result back onto the same deployment (`log_url` = the Actions run). It still publishes the `Sanity` commit status used as the Vercel Deployment Check. Jobs that need an environment use GitHub `Preview` / `Production` with `deployment: false`, so Actions does not create a second deployment. Fork PRs are skipped. Scenario jobs publish `report.json` / JUnit; actions scenarios exercise `./actions/token` + `./actions/cli`.
 
 ## Release
 
 
 GitHub Actions → **release** (workflow dispatch) on `main`:
 
-1. **preview Sanity** — runs in-repo `sanity-tests` against `github-app-store-preview.vercel.app`
+1. **preview Sanity** — runs in-repo `test-sanity.yml` against `github-app-store-preview.vercel.app`
 2. **tag + GitHub Release** — creates `vX.Y.Z` and moving major tag (`v1`, …) for pinning `uses: din-vin/github-token/actions/…@vX.Y.Z`
 3. **post-prod oidc smoke** — exchanges against production `https://github-app-manager.vercel.app` (app `6220512`, `metadata:read`) and asserts allow/deny
 
