@@ -1,4 +1,4 @@
-name: Sanity
+name: "test: sanity"
 
 # OIDC scenario suite (fixtures in gh-app-tests) + composite actions/token|cli.
 #
@@ -61,8 +61,7 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/sanity-tests.yml'
-      - '.github/workflows/scenario-*.yml'
+      - '.github/workflows/test-*.yml'
       - '.github/actions/oidc-scenario/**'
       - 'actions/token/**'
       - 'actions/cli/**'
@@ -322,7 +321,7 @@ jobs:
   happy_path:
     needs: resolve
     if: needs.resolve.outputs.trusted == 'true'
-    uses: ./.github/workflows/scenario-happy-path.yml
+    uses: ./.github/workflows/test-happy-path.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
       token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
@@ -331,7 +330,7 @@ jobs:
   restrict_permissions:
     needs: resolve
     if: needs.resolve.outputs.trusted == 'true'
-    uses: ./.github/workflows/scenario-restrict-permissions.yml
+    uses: ./.github/workflows/test-restrict-permissions.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
       token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
@@ -340,7 +339,7 @@ jobs:
   restrict_repo:
     needs: resolve
     if: needs.resolve.outputs.trusted == 'true'
-    uses: ./.github/workflows/scenario-restrict-repo.yml
+    uses: ./.github/workflows/test-restrict-repo.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
       token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
@@ -349,7 +348,7 @@ jobs:
   sudo_mode:
     needs: resolve
     if: needs.resolve.outputs.trusted == 'true'
-    uses: ./.github/workflows/scenario-sudo-mode.yml
+    uses: ./.github/workflows/test-sudo-mode.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
       token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
@@ -358,7 +357,7 @@ jobs:
   deny_unmatched:
     needs: resolve
     if: needs.resolve.outputs.trusted == 'true'
-    uses: ./.github/workflows/scenario-deny-unmatched.yml
+    uses: ./.github/workflows/test-deny-unmatched.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
       token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
@@ -367,7 +366,7 @@ jobs:
   cross_repo_allow:
     needs: resolve
     if: needs.resolve.outputs.trusted == 'true'
-    uses: ./.github/workflows/scenario-cross-repo-allow.yml
+    uses: ./.github/workflows/test-cross-repo-allow.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
       token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
@@ -376,7 +375,7 @@ jobs:
   cleanup_issues:
     needs: [resolve, happy_path, sudo_mode]
     if: always() && needs.resolve.result == 'success' && needs.resolve.outputs.trusted == 'true'
-    uses: ./.github/workflows/scenario-cleanup-issues.yml
+    uses: ./.github/workflows/test-cleanup-issues.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
       token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
@@ -385,7 +384,7 @@ jobs:
   actions_token:
     needs: resolve
     if: needs.resolve.outputs.trusted == 'true'
-    uses: ./.github/workflows/scenario-actions-token.yml
+    uses: ./.github/workflows/test-actions-token.yml
     with:
       token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
       audience: ${{ needs.resolve.outputs.audience }}
@@ -394,7 +393,7 @@ jobs:
   actions_cli:
     needs: resolve
     if: needs.resolve.outputs.trusted == 'true'
-    uses: ./.github/workflows/scenario-actions-cli.yml
+    uses: ./.github/workflows/test-actions-cli.yml
     with:
       token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
       audience: ${{ needs.resolve.outputs.audience }}

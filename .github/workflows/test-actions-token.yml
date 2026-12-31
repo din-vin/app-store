@@ -1,4 +1,4 @@
-name: scenario-actions_token
+name: "test: actions token"
 on:
   workflow_call:
     inputs:

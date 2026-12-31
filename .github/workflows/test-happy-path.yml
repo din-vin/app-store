@@ -1,4 +1,4 @@
-name: scenario-deny_unmatched
+name: "test: happy path"
 on:
   workflow_call:
     inputs:
@@ -38,25 +38,25 @@ env:
   AUDIENCE: https://github-app-store-preview.vercel.app
 
 jobs:
-  deny_unmatched:
+  happy_path:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Unmatched workflow is denied
+      - name: Happy path exchange with write permissions
         id: scenario
         uses: ./.github/actions/oidc-scenario
         with:
-          scenario-id: deny_unmatched
-          scenario-name: Unmatched workflow is denied
+          scenario-id: happy_path
+          scenario-name: Happy path exchange with write permissions
           app-id: ${{ inputs.app-id || env.APP_ID }}
           token-endpoint: ${{ inputs.token-endpoint || env.TOKEN_ENDPOINT }}
           audience: ${{ inputs.audience || env.AUDIENCE }}
           vercel-bypass-secret: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
-          expect-exchange: failure
+          expect-exchange: success
+          expect-scope: "contents:write issues:write metadata:read"
 
-          expect-error: access_denied
 
-          allow-action: none
+          allow-action: create_issue
           deny-action: none
           target-repo: gh-app-tests/private-repo
           other-repo: gh-app-tests/restricted-repo
@@ -64,6 +64,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: scenario-deny_unmatched
-          path: test-results/scenarios/deny_unmatched.json
+          name: scenario-happy_path
+          path: test-results/scenarios/happy_path.json
           if-no-files-found: error

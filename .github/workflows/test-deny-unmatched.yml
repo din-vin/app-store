@@ -1,4 +1,4 @@
-name: scenario-cleanup_issues
+name: "test: deny unmatched"
 on:
   workflow_call:
     inputs:
@@ -38,25 +38,25 @@ env:
   AUDIENCE: https://github-app-store-preview.vercel.app
 
 jobs:
-  cleanup_issues:
+  deny_unmatched:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Cleanup leftover oidc-tests issues on private-repo
+      - name: Unmatched workflow is denied
         id: scenario
         uses: ./.github/actions/oidc-scenario
         with:
-          scenario-id: cleanup_issues
-          scenario-name: Cleanup leftover oidc-tests issues on private-repo
+          scenario-id: deny_unmatched
+          scenario-name: Unmatched workflow is denied
           app-id: ${{ inputs.app-id || env.APP_ID }}
           token-endpoint: ${{ inputs.token-endpoint || env.TOKEN_ENDPOINT }}
           audience: ${{ inputs.audience || env.AUDIENCE }}
           vercel-bypass-secret: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
-          expect-exchange: success
-          expect-scope: "contents:write issues:write metadata:read"
+          expect-exchange: failure
 
+          expect-error: access_denied
 
-          allow-action: cleanup_open_issues
+          allow-action: none
           deny-action: none
           target-repo: gh-app-tests/private-repo
           other-repo: gh-app-tests/restricted-repo
@@ -64,6 +64,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: scenario-cleanup_issues
-          path: test-results/scenarios/cleanup_issues.json
+          name: scenario-deny_unmatched
+          path: test-results/scenarios/deny_unmatched.json
           if-no-files-found: error

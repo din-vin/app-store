@@ -46,7 +46,7 @@ jobs:
   preview_sanity:
     name: preview Sanity
     if: ${{ inputs.skip_preview_suite != true && inputs.skip_preview_suite != 'true' }}
-    uses: ./.github/workflows/sanity-tests.yml
+    uses: ./.github/workflows/test-sanity.yml
     with:
       target: preview
     secrets: inherit
