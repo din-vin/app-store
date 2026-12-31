@@ -1,13 +1,6 @@
+import { deleteTokenCacheEntry, getToken, type ConnectTokenParams } from '@vercel/connect'
 import { parse, stringify } from 'yaml'
-import {
-  ConfigError,
-  asWorkflowRules,
-  getInstallationToken,
-  type AppConfig,
-  type ProxyEnv,
-  type WorkflowRule,
-} from '@/lib/github-app'
-import type { AppKey } from '@/lib/app-key'
+import { ConfigError, asWorkflowRules, type ProxyEnv, type WorkflowRule } from '@/lib/github-app'
 import { githubGet } from '@/lib/github-api'
 
 /**
@@ -18,7 +11,10 @@ import { githubGet } from '@/lib/github-api'
  * Every failure denies: an unreadable repository or an invalid file never falls back to the database,
  * because that could bring back access the file had taken away.
  */
-export type RulesRepo = { repository: string; ref: string; appId: string }
+export type RulesRepo = { repository: string; ref: string }
+
+/** Project-linked Vercel Connect connector whose GitHub App is installed on the rules repository. */
+const RULES_CONNECTOR = 'github/app-store'
 
 const DIRECTORY = 'apps'
 const REPOSITORY = /^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/
@@ -26,14 +22,12 @@ const REPOSITORY = /^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/
 const SNAPSHOT_TTL_MS = 30_000
 const FAILED_SNAPSHOT_TTL_MS = 5_000
 
-/** RULES_REPO is `owner/repo`; RULES_APP_ID is the stored GitHub App that may read it. */
+/** RULES_REPO is `owner/repo`. */
 export function rulesRepo(env: ProxyEnv): RulesRepo | undefined {
   const repository = env.RULES_REPO?.trim()
   if (!repository) return undefined
   if (!REPOSITORY.test(repository)) throw new ConfigError('RULES_REPO must be owner/repo')
-  const appId = env.RULES_APP_ID?.trim() ?? ''
-  if (!/^\d+$/.test(appId)) throw new ConfigError('RULES_APP_ID must be the ID of the GitHub App that reads RULES_REPO')
-  return { repository, ref: env.RULES_REF?.trim() || 'main', appId }
+  return { repository, ref: env.RULES_REF?.trim() || 'main' }
 }
 
 export const rulesFilePath = (appId: string) => `${DIRECTORY}/${appId}.yaml`
@@ -107,19 +101,22 @@ type Snapshot = { files: Map<string, string>; texts: Map<string, Promise<string>
 
 const snapshots = new Map<string, { snapshot: Promise<Snapshot>; expiresAt: number }>()
 
+const readerParams = (repo: RulesRepo): ConnectTokenParams => ({
+  subject: { type: 'app' },
+  authorizationDetails: [
+    { type: 'github_app_installation', permissions: ['contents:read'], repositories: [repo.repository] },
+  ],
+  // One token serves a whole snapshot, so it must outlive it.
+  validityBufferMs: 2 * SNAPSHOT_TTL_MS,
+})
+
 /** A token that can only read the rules repository. */
-export async function rulesReaderToken(repo: RulesRepo, loadKey: () => Promise<AppKey>): Promise<string> {
-  const [owner, name] = repo.repository.split('/')
-  const reader: AppConfig = { appId: repo.appId, workflows: [], installationOwner: owner }
-  return getInstallationToken(reader, await loadKey(), '', {
-    repositories: [name],
-    permissions: { contents: 'read' },
-    installations: '*',
-  })
+export function rulesReaderToken(repo: RulesRepo): Promise<string> {
+  return getToken(RULES_CONNECTOR, readerParams(repo))
 }
 
-async function readSnapshot(repo: RulesRepo, loadKey: () => Promise<AppKey>, previous?: Snapshot): Promise<Snapshot> {
-  const token = await rulesReaderToken(repo, loadKey)
+async function readSnapshot(repo: RulesRepo, previous?: Snapshot): Promise<Snapshot> {
+  const token = await rulesReaderToken(repo)
   // Listing the directory tells "no file for this app" apart from "cannot read the repository".
   const entries = await githubGet<Entry[]>(
     `/repos/${repo.repository}/contents/${DIRECTORY}?ref=${encodeURIComponent(repo.ref)}`,
@@ -146,17 +143,21 @@ async function readSnapshot(repo: RulesRepo, loadKey: () => Promise<AppKey>, pre
  * The current snapshot. Any workflow with a valid OIDC token can ask for one, so all callers share it:
  * the repository is listed at most once per interval, and each file is read at most once per snapshot.
  */
-function currentSnapshot(repo: RulesRepo, loadKey: () => Promise<AppKey>): Promise<Snapshot> {
-  const cacheKey = `${repo.appId}:${repo.repository}@${repo.ref}`
+function currentSnapshot(repo: RulesRepo): Promise<Snapshot> {
+  const cacheKey = `${repo.repository}@${repo.ref}`
   const last = snapshots.get(cacheKey)
   if (last && last.expiresAt > Date.now()) return last.snapshot
 
-  const refresh = async () => readSnapshot(repo, loadKey, await last?.snapshot.catch(() => undefined))
+  const refresh = async () => readSnapshot(repo, await last?.snapshot.catch(() => undefined))
   const entry = { snapshot: refresh(), expiresAt: Number.POSITIVE_INFINITY }
   snapshots.set(cacheKey, entry)
   entry.snapshot.then(
     () => (entry.expiresAt = Date.now() + SNAPSHOT_TTL_MS),
-    () => (entry.expiresAt = Date.now() + FAILED_SNAPSHOT_TTL_MS),
+    () => {
+      entry.expiresAt = Date.now() + FAILED_SNAPSHOT_TTL_MS
+      // GitHub may have refused the token itself, so the next try asks for a new one.
+      deleteTokenCacheEntry(RULES_CONNECTOR, readerParams(repo))
+    },
   )
   return entry.snapshot
 }
@@ -194,11 +195,10 @@ function fileText(repo: RulesRepo, snapshot: Snapshot, sha: string): Promise<str
 export async function loadRepoRules(
   repo: RulesRepo,
   app: { appId: string; ownerLogin: string },
-  loadKey: () => Promise<AppKey>,
 ): Promise<WorkflowRule[] | undefined> {
   let text: string
   try {
-    const snapshot = await currentSnapshot(repo, loadKey)
+    const snapshot = await currentSnapshot(repo)
     const sha = snapshot.files.get(`${app.appId}.yaml`)
     if (!sha) return undefined
     text = await fileText(repo, snapshot, sha)

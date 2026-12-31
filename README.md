@@ -289,8 +289,9 @@ By default the workflow rules are edited on each app's page and stored in the da
 | Variable | Value |
 | --- | --- |
 | `RULES_REPO` | `owner/repo` that holds the rules. |
-| `RULES_APP_ID` | A GitHub App created in this service and installed on that repository with `contents: read`. |
 | `RULES_REF` | Optional branch. Defaults to `main`. |
+
+The repository is read through the `github/app-store` [Vercel Connect](https://vercel.com/docs/connect) connector. Attach it to this project and install its GitHub App on that repository only, with `contents: read`. Each token is limited to reading that repository.
 
 `apps/<app id>.yaml` holds all the rules of one app:
 

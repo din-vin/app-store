@@ -5,7 +5,7 @@ import { syncAppOwner } from '@/lib/app-owner-sync'
 import { db, ensureSchema } from '@/lib/db'
 import { githubApps, workflowRules } from '@/lib/db/schema'
 import { githubGet } from '@/lib/github-api'
-import { createAppJwt, repoRules, rulesReaderKey, toWorkflowRule, type WorkflowRule } from '@/lib/github-app'
+import { createAppJwt, repoRules, toWorkflowRule, type WorkflowRule } from '@/lib/github-app'
 import { parseRulesFile, rulesFilePath, rulesReaderToken, rulesRepo, toRulesFile, type RulesRepo } from '@/lib/rules-repo'
 import { log } from '@/lib/telemetry'
 import { importGitHubAppKey, kmsKeyName } from '@/lib/vercel-kms'
@@ -67,7 +67,7 @@ async function refuseUnlessRulesRepo(req: Request): Promise<Response | undefined
 
 /** GitHub's ID for the rules repository, which a repository that later takes over its name does not have. */
 async function rulesRepoId(repo: RulesRepo): Promise<string> {
-  const token = await rulesReaderToken(repo, () => rulesReaderKey(repo))
+  const token = await rulesReaderToken(repo)
   return String((await githubGet<{ id: number }>(`/repos/${repo.repository}`, token)).id)
 }
 

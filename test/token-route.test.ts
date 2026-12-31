@@ -135,7 +135,6 @@ before(async () => {
     OIDC_ISSUER: 'https://idp.test',
     VERCEL_OIDC_TOKEN: `${part({ alg: 'none' })}.${part({ owner_id: 't', project_id: 'p', environment: 'production', iat: now, exp: now + 3600 })}.x`,
     RULES_REPO: 'acme/rules',
-    RULES_APP_ID: '9',
   })
   globalThis.fetch = fakeFetch as typeof fetch
   Date.now = () => realNow() + skew

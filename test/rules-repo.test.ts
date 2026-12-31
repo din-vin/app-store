@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { generateKeyPairSync } from 'node:crypto'
 import { afterEach, test } from 'node:test'
 import { ConfigError, type WorkflowRule } from '@/lib/github-app'
 import { loadRepoRules, parseRulesFile, rulesRepo, toRulesFile } from '@/lib/rules-repo'
@@ -15,8 +14,10 @@ workflows:
     repositories: ["*"]
     permissions: { metadata: read, administration: write }
 `
-const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs1', format: 'pem' }).toString()
 const app = { appId: '7', ownerLogin: 'acme' }
+
+process.env.VERCEL_OIDC_TOKEN = `x.${Buffer.from(JSON.stringify({ exp: 4102444800 })).toString('base64url')}.x`
+const tokenRequests: { connector: string; body: any }[] = []
 
 const realFetch = globalThis.fetch
 afterEach(() => {
@@ -25,14 +26,12 @@ afterEach(() => {
 
 /** A GitHub that serves `files` from the rules repository, or refuses to list it with `status`. */
 function fakeGithub(files: Record<string, string>, status = 200) {
-  globalThis.fetch = (async (input: string | URL | Request) => {
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const { pathname } = new URL(String(input))
-    if (pathname.endsWith('/installation')) return Response.json({ id: 1 })
-    if (pathname === '/app/installations/1') {
-      return Response.json({ id: 1, account: { login: 'acme', type: 'User' }, repository_selection: 'selected', permissions: {} })
-    }
-    if (pathname.endsWith('/access_tokens')) {
-      return Response.json({ token: 't', expires_at: new Date(Date.now() + 3_600_000).toISOString() })
+    if (pathname.startsWith('/v1/connect/token/')) {
+      tokenRequests.push({ connector: decodeURIComponent(pathname.split('/').pop()!), body: JSON.parse(String(init?.body)) })
+      const connector = { id: 'c', uid: 'github/app-store', type: 'github' }
+      return Response.json({ token: 't', expiresAt: Date.now() + 3_600_000, connector })
     }
     if (pathname.includes('/contents/')) {
       if (status !== 200) return new Response('', { status })
@@ -43,8 +42,7 @@ function fakeGithub(files: Record<string, string>, status = 200) {
   }) as typeof fetch
 }
 
-const repo = (name: string) => ({ repository: `acme/${name}`, ref: 'main', appId: '9' })
-const loadKey = async () => ({ pem })
+const repo = (name: string) => ({ repository: `acme/${name}`, ref: 'main'})
 
 test('a rules file becomes workflow rules', () => {
   assert.deepEqual(parseRulesFile(FILE, '7', 'Acme'), [
@@ -89,15 +87,15 @@ test('exported rules read back unchanged', () => {
 
 test('rules load from the repository, and only an app without a file gets none', async () => {
   fakeGithub({ '7.yaml': FILE, 'README.md': '' })
-  assert.equal((await loadRepoRules(repo('ok'), app, loadKey))?.length, 1)
-  assert.equal(await loadRepoRules(repo('ok'), { ...app, appId: '8' }, loadKey), undefined)
+  assert.equal((await loadRepoRules(repo('ok'), app))?.length, 1)
+  assert.equal(await loadRepoRules(repo('ok'), { ...app, appId: '8' }), undefined)
 })
 
 test('an unreadable repository or a .yml file is an error, never "no rules file"', async () => {
   fakeGithub({}, 404)
-  await assert.rejects(loadRepoRules(repo('missing'), app, loadKey), ConfigError)
+  await assert.rejects(loadRepoRules(repo('missing'), app), ConfigError)
   fakeGithub({ '7.yml': FILE })
-  await assert.rejects(loadRepoRules(repo('yml'), app, loadKey), /ending in \.yaml/)
+  await assert.rejects(loadRepoRules(repo('yml'), app), /ending in \.yaml/)
 })
 
 test('many callers share one reading of every file, and an unchanged file is not read again', async () => {
@@ -117,7 +115,7 @@ test('many callers share one reading of every file, and an unchanged file is not
     pending--
     return github(input, init)
   }) as typeof fetch
-  const scan = () => Promise.all(ids.map((appId) => loadRepoRules(repo('many'), { ...app, appId }, loadKey)))
+  const scan = () => Promise.all(ids.map((appId) => loadRepoRules(repo('many'), { ...app, appId })))
 
   await Promise.all([scan(), scan()])
   await scan()
@@ -141,17 +139,40 @@ test('a file that could not be read is tried again later', async (t) => {
   let down = true
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     down && String(input).includes('/git/blobs/') ? new Response('', { status: 502 }) : github(input, init)) as typeof fetch
-  await assert.rejects(loadRepoRules(repo('flaky'), app, loadKey), ConfigError)
+  await assert.rejects(loadRepoRules(repo('flaky'), app), ConfigError)
   down = false
   // The snapshot is renewed while the failure is still remembered.
   t.mock.timers.setTime(Date.now() + 31_000)
-  await assert.rejects(loadRepoRules(repo('flaky'), app, loadKey), ConfigError)
+  await assert.rejects(loadRepoRules(repo('flaky'), app), ConfigError)
   t.mock.timers.tick(5_000)
-  assert.equal((await loadRepoRules(repo('flaky'), app, loadKey))?.length, 1)
+  assert.equal((await loadRepoRules(repo('flaky'), app))?.length, 1)
+})
+
+test('the token can only read the rules repository, and a refused one is not used again', async () => {
+  tokenRequests.length = 0
+  fakeGithub({}, 401)
+  await assert.rejects(loadRepoRules(repo('refused'), app), ConfigError)
+  await new Promise((resolve) => setImmediate(resolve))
+  const realNow = Date.now
+  Date.now = () => realNow() + 6_000
+  try {
+    fakeGithub({ '7.yaml': FILE })
+    assert.equal((await loadRepoRules(repo('refused'), app))?.length, 1)
+  } finally {
+    Date.now = realNow
+  }
+  assert.equal(tokenRequests.length, 2)
+  for (const { connector, body } of tokenRequests) {
+    assert.equal(connector, 'github/app-store')
+    assert.deepEqual(body.subject, { type: 'app' })
+    assert.deepEqual(body.authorizationDetails, [
+      { type: 'github_app_installation', permissions: ['contents:read'], repositories: ['acme/refused'] },
+    ])
+  }
 })
 
 test('settings are checked', () => {
   assert.equal(rulesRepo({}), undefined)
-  assert.throws(() => rulesRepo({ RULES_REPO: 'acme/rules' }), /RULES_APP_ID/)
-  assert.throws(() => rulesRepo({ RULES_REPO: 'https://github.com/acme/rules', RULES_APP_ID: '9' }), /owner\/repo/)
+  assert.deepEqual(rulesRepo({ RULES_REPO: 'acme/rules' }), { repository: 'acme/rules', ref: 'main' })
+  assert.throws(() => rulesRepo({ RULES_REPO: 'https://github.com/acme/rules' }), /owner\/repo/)
 })
