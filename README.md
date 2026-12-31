@@ -373,7 +373,7 @@ The endpoint tests need a scratch Postgres database and are skipped without one.
 
 ### Tests in CI
 
-`test-sanity.yml` runs the other `test-*.yml` workflows against each deployment. They exchange real OIDC tokens and use these repositories:
+`test-sanity.yml` runs the other `test-*.yml` workflows against each deployment. They exchange real OIDC tokens. Production has no test app, so there only `test-deny-unmatched.yml` runs: a workflow without a rule must be refused. The tests use these repositories:
 
 | Repository | Used for |
 | --- | --- |
