@@ -307,9 +307,9 @@ export async function resolveApp(appId: string, env: ProxyEnv): Promise<Resolved
 export type LazyResolvedApp = { config: AppConfig; loadKey: () => AppKey }
 
 /**
- * Every configured app in a fixed two queries regardless of app count. An app whose rules file is
- * invalid is left out, so it cannot block the others; an unreadable RULES_REPO leaves out every stored app. Private keys are
- * decrypted only on demand, so callers can authorize first and skip work for denied apps.
+ * Every configured app in a fixed two queries regardless of app count. An app whose rules file cannot be
+ * used gets no rules, so it is denied without blocking the others. Private keys are decrypted only on
+ * demand, so callers can authorize first and skip work for denied apps.
  */
 export async function loadAllApps(env: ProxyEnv): Promise<LazyResolvedApp[]> {
   await ensureSchema()

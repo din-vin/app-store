@@ -23,7 +23,8 @@ export type RulesRepo = { repository: string; ref: string; appId: string }
 const DIRECTORY = 'apps'
 const REPOSITORY = /^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/
 /** How long a change to the repository can take to reach a running instance. */
-const LISTING_TTL_MS = 30_000
+const SNAPSHOT_TTL_MS = 30_000
+const FAILED_SNAPSHOT_TTL_MS = 5_000
 
 /** RULES_REPO is `owner/repo`; RULES_APP_ID is the stored GitHub App that may read it. */
 export function rulesRepo(env: ProxyEnv): RulesRepo | undefined {
@@ -101,12 +102,12 @@ export function toRulesFile(app: { name: string; ownerLogin: string }, rules: Wo
 }
 
 type Entry = { name: string; type: string; sha: string }
-type Listing = { files: Map<string, string>; token: string }
+/** One reading of the repository. `texts` holds each file's content, or its pending request, by blob SHA. */
+type Snapshot = { files: Map<string, string>; texts: Map<string, Promise<string>>; token: string }
 
-const listings = new Map<string, { listing: Promise<Listing>; expiresAt: number }>()
-const blobs = new Map<string, string>()
+const snapshots = new Map<string, { snapshot: Promise<Snapshot>; expiresAt: number }>()
 
-async function readListing(repo: RulesRepo, loadKey: () => Promise<AppKey>): Promise<Listing> {
+async function readSnapshot(repo: RulesRepo, loadKey: () => Promise<AppKey>, previous?: Snapshot): Promise<Snapshot> {
   const [owner, name] = repo.repository.split('/')
   const reader: AppConfig = { appId: repo.appId, workflows: [], installationOwner: owner }
   const token = await getInstallationToken(reader, await loadKey(), '', {
@@ -129,20 +130,59 @@ async function readListing(repo: RulesRepo, loadKey: () => Promise<AppKey>): Pro
     }
     files.set(entry.name, entry.sha)
   }
-  return { files, token }
+  // A blob's content never changes, so files that are still there need no new request.
+  const texts = previous?.texts ?? new Map<string, Promise<string>>()
+  const current = new Set(files.values())
+  for (const sha of texts.keys()) if (!current.has(sha)) texts.delete(sha)
+  return { files, texts, token }
 }
 
-function listing(repo: RulesRepo, loadKey: () => Promise<AppKey>): Promise<Listing> {
+/**
+ * The current snapshot. Any workflow with a valid OIDC token can ask for one, so all callers share it:
+ * the repository is listed at most once per interval, and each file is read at most once per snapshot.
+ */
+function currentSnapshot(repo: RulesRepo, loadKey: () => Promise<AppKey>): Promise<Snapshot> {
   const cacheKey = `${repo.appId}:${repo.repository}@${repo.ref}`
-  const hit = listings.get(cacheKey)
-  if (hit && hit.expiresAt > Date.now()) return hit.listing
-  const entry = { listing: readListing(repo, loadKey), expiresAt: Date.now() + LISTING_TTL_MS }
-  listings.set(cacheKey, entry)
-  entry.listing.catch(() => {
-    // Retry soon, but not on every request.
-    entry.expiresAt = Math.min(entry.expiresAt, Date.now() + 5_000)
-  })
-  return entry.listing
+  const last = snapshots.get(cacheKey)
+  if (last && last.expiresAt > Date.now()) return last.snapshot
+
+  const refresh = async () => readSnapshot(repo, loadKey, await last?.snapshot.catch(() => undefined))
+  const entry = { snapshot: refresh(), expiresAt: Number.POSITIVE_INFINITY }
+  snapshots.set(cacheKey, entry)
+  entry.snapshot.then(
+    () => (entry.expiresAt = Date.now() + SNAPSHOT_TTL_MS),
+    () => (entry.expiresAt = Date.now() + FAILED_SNAPSHOT_TTL_MS),
+  )
+  return entry.snapshot
+}
+
+const MAX_CONCURRENT_READS = 10
+let reads = 0
+const waiting: (() => void)[] = []
+
+async function readBlob(repo: RulesRepo, sha: string, token: string): Promise<string> {
+  if (reads >= MAX_CONCURRENT_READS) await new Promise<void>((resolve) => waiting.push(resolve))
+  else reads++
+  try {
+    const blob = await githubGet<{ content: string }>(`/repos/${repo.repository}/git/blobs/${sha}`, token)
+    return Buffer.from(blob.content, 'base64').toString('utf8')
+  } finally {
+    // Hand the slot to the next reader, or free it.
+    const next = waiting.shift()
+    if (next) next()
+    else reads--
+  }
+}
+
+function fileText(repo: RulesRepo, snapshot: Snapshot, sha: string): Promise<string> {
+  let text = snapshot.texts.get(sha)
+  if (!text) {
+    text = readBlob(repo, sha, snapshot.token)
+    snapshot.texts.set(sha, text)
+    // A failure stays for a moment, so that callers cannot turn it into a stream of requests.
+    text.catch(() => setTimeout(() => snapshot.texts.delete(sha), FAILED_SNAPSHOT_TTL_MS).unref())
+  }
+  return text
 }
 
 /** The app's rules from the repository, or undefined when the repository has no file for it. */
@@ -151,18 +191,12 @@ export async function loadRepoRules(
   app: { appId: string; ownerLogin: string },
   loadKey: () => Promise<AppKey>,
 ): Promise<WorkflowRule[] | undefined> {
-  let text: string | undefined
+  let text: string
   try {
-    const { files, token } = await listing(repo, loadKey)
-    const sha = files.get(`${app.appId}.yaml`)
+    const snapshot = await currentSnapshot(repo, loadKey)
+    const sha = snapshot.files.get(`${app.appId}.yaml`)
     if (!sha) return undefined
-    text = blobs.get(sha)
-    if (text === undefined) {
-      const blob = await githubGet<{ content: string }>(`/repos/${repo.repository}/git/blobs/${sha}`, token)
-      text = Buffer.from(blob.content, 'base64').toString('utf8')
-      if (blobs.size >= 500) blobs.clear()
-      blobs.set(sha, text)
-    }
+    text = await fileText(repo, snapshot, sha)
   } catch (error) {
     throw new ConfigError(
       `Cannot read rules from ${repo.repository}: ${error instanceof Error ? error.message : error}`,

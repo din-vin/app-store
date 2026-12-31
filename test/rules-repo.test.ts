@@ -100,6 +100,56 @@ test('an unreadable repository or a .yml file is an error, never "no rules file"
   await assert.rejects(loadRepoRules(repo('yml'), app, loadKey), /ending in \.yaml/)
 })
 
+test('many callers share one reading of every file, and an unchanged file is not read again', async () => {
+  const ids = Array.from({ length: 900 }, (_, index) => String(index + 100))
+  let pending = 0
+  let mostPending = 0
+  const seen = { lists: 0, blobs: 0 }
+  fakeGithub(Object.fromEntries(ids.map((id) => [`${id}.yaml`, FILE])))
+  const github = globalThis.fetch
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input)
+    if (url.includes('/contents/')) seen.lists++
+    if (!url.includes('/git/blobs/')) return github(input, init)
+    seen.blobs++
+    mostPending = Math.max(mostPending, ++pending)
+    await new Promise((resolve) => setImmediate(resolve))
+    pending--
+    return github(input, init)
+  }) as typeof fetch
+  const scan = () => Promise.all(ids.map((appId) => loadRepoRules(repo('many'), { ...app, appId }, loadKey)))
+
+  await Promise.all([scan(), scan()])
+  await scan()
+  assert.deepEqual(seen, { lists: 1, blobs: 900 })
+  assert.ok(mostPending <= 10, `${mostPending} reads at once`)
+
+  const realNow = Date.now
+  Date.now = () => realNow() + 31_000
+  try {
+    await scan()
+  } finally {
+    Date.now = realNow
+  }
+  assert.deepEqual(seen, { lists: 2, blobs: 900 })
+})
+
+test('a file that could not be read is tried again later', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  fakeGithub({ '7.yaml': FILE })
+  const github = globalThis.fetch
+  let down = true
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
+    down && String(input).includes('/git/blobs/') ? new Response('', { status: 502 }) : github(input, init)) as typeof fetch
+  await assert.rejects(loadRepoRules(repo('flaky'), app, loadKey), ConfigError)
+  down = false
+  // The snapshot is renewed while the failure is still remembered.
+  t.mock.timers.setTime(Date.now() + 31_000)
+  await assert.rejects(loadRepoRules(repo('flaky'), app, loadKey), ConfigError)
+  t.mock.timers.tick(5_000)
+  assert.equal((await loadRepoRules(repo('flaky'), app, loadKey))?.length, 1)
+})
+
 test('settings are checked', () => {
   assert.equal(rulesRepo({}), undefined)
   assert.throws(() => rulesRepo({ RULES_REPO: 'acme/rules' }), /RULES_APP_ID/)
