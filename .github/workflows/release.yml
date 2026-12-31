@@ -131,8 +131,8 @@ jobs:
             echo ""
             echo "Pin composite actions with:"
             echo '```'
-            echo "uses: din-vin/github-token/actions/token@$TAG"
-            echo "uses: din-vin/github-token/actions/token@$major"
+            echo "uses: din-vin/app-store/actions/token@$TAG"
+            echo "uses: din-vin/app-store/actions/token@$major"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

@@ -48,7 +48,7 @@ const workflowExample = `permissions:
 steps:
   - name: Get app token
     id: app
-    uses: din-vin/github-token/actions/token@main
+    uses: din-vin/app-store/actions/token@v0
     with:
       app-id: "123456"
 
