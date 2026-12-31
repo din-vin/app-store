@@ -127,7 +127,7 @@ before(async () => {
     CREDENTIALS_ENCRYPTION_KEY: 'test'.repeat(10),
     OIDC_AUDIENCE: 'https://svc.test',
     OIDC_ISSUER: 'https://idp.test',
-    VERCEL_OIDC_TOKEN: `${part({ alg: 'none' })}.${part({ owner_id: 't', project_id: 'p', iat: now, exp: now + 3600 })}.x`,
+    VERCEL_OIDC_TOKEN: `${part({ alg: 'none' })}.${part({ owner_id: 't', project_id: 'p', environment: 'production', iat: now, exp: now + 3600 })}.x`,
     RULES_REPO: 'acme/rules',
     RULES_APP_ID: '9',
   })
@@ -195,16 +195,17 @@ const FROM_RULES_REPO = {
   repository_id: '77',
   job_workflow_ref: 'acme/rules/.github/workflows/migrate.yml@refs/heads/main',
   event_name: 'workflow_dispatch',
+  ref: 'refs/heads/main',
 }
 
 test('only a hand-started workflow on the rules repository may move rules and keys', options, async (t) => {
-  const { GET } = await import('@/app/api/rules-repo/export/route')
-  const { POST } = await import('@/app/api/rules-repo/move-keys/route')
+  const { GET, POST } = await import('@/app/api/migrate/route')
   const { db } = await import('@/lib/db')
+  const { eq } = await import('drizzle-orm')
   const { githubApps, workflowRules } = await import('@/lib/db/schema')
   const call = async (handler: typeof GET, claims: Record<string, string>, query = 'owners=acme') => {
     const res = await handler(
-      new Request(`https://svc.test/api/rules-repo?${query}`, { headers: { authorization: `Bearer ${oidcTokenFor(claims)}` } }),
+      new Request(`https://svc.test/api/migrate?${query}`, { headers: { authorization: `Bearer ${oidcTokenFor(claims)}` } }),
     )
     return { status: res.status, body: await res.json() }
   }
@@ -230,6 +231,8 @@ test('only a hand-started workflow on the rules repository may move rules and ke
       { ...FROM_RULES_REPO, event_name: 'pull_request_target' },
       { ...FROM_RULES_REPO, job_workflow_ref: 'acme/rules/.github/workflows/migrate.yml@refs/heads/other' },
       { ...FROM_RULES_REPO, job_workflow_ref: REF },
+      { ...FROM_RULES_REPO, ref: 'refs/heads/other' },
+      { ...FROM_RULES_REPO, job_workflow_ref: 'acme/rules/.github/workflows/migrate.yml@refs/heads/x@refs/heads/main' },
     ]
     for (const claims of others) {
       assert.equal((await call(GET, claims)).status, 403, JSON.stringify(claims))
@@ -240,6 +243,16 @@ test('only a hand-started workflow on the rules repository may move rules and ke
   })
 
   await t.test('exported files keep access as it was, and leave other owners out', async () => {
+    // A rule without repository IDs denies what the wildcard after it would allow. A file cannot say that.
+    const wildcard = REF.replace(/[^/]+@/, '*@')
+    await db.insert(workflowRules).values({ ...rule, jobWorkflowRef: wildcard, repositoryIds: ['42'] })
+    await db.update(workflowRules).set({ repositoryIds: [] }).where(eq(workflowRules.jobWorkflowRef, REF))
+    const hidden = (await call(GET, FROM_RULES_REPO)).body[0]
+    assert.equal(hidden.status, 'failed')
+    assert.ok(hidden.reason.includes(REF))
+    await db.delete(workflowRules).where(eq(workflowRules.jobWorkflowRef, wildcard))
+    await db.update(workflowRules).set({ repositoryIds: ['42'] }).where(eq(workflowRules.jobWorkflowRef, REF))
+
     const { body } = await call(GET, FROM_RULES_REPO)
     assert.deepEqual(body.map((app: any) => [app.app_id, app.status, app.key]), [['7', 'exported', 'kms'], ['9', 'no_rules', 'database']])
     assert.equal(body[0].path, 'apps/7.yaml')

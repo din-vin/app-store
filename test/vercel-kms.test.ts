@@ -9,7 +9,7 @@ const pem = privateKey.export({ type: 'pkcs1', format: 'pem' }).toString()
 
 const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const now = Math.floor(Date.now() / 1000)
-process.env.VERCEL_OIDC_TOKEN = `${part({ alg: 'none' })}.${part({ owner_id: 'team_1', project_id: 'prj_1', iat: now, exp: now + 3600 })}.x`
+process.env.VERCEL_OIDC_TOKEN = `${part({ alg: 'none' })}.${part({ owner_id: 'team_1', project_id: 'prj_1', environment: 'production', iat: now, exp: now + 3600 })}.x`
 delete process.env.VERCEL_KMS_CONNECTOR
 
 const realFetch = globalThis.fetch
@@ -49,6 +49,7 @@ test('a key is imported through vercel/kms without configuration and granted to 
   assert.equal(body.importKey, pem)
   assert.equal(body.policy.teamId, 'team_1')
   assert.equal(body.policy.projectId, 'prj_1')
+  assert.deepEqual(body.policy.environments, ['production'])
 })
 
 test('a refused import is an error', async () => {

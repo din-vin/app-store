@@ -293,7 +293,7 @@ export async function resolveApp(appId: string, env: ProxyEnv): Promise<Resolved
   if (app) {
     const workflows =
       (await repoRules(app, env)) ??
-      (await db.select().from(workflowRules).where(eq(workflowRules.appId, appId))).map(toWorkflowRule)
+      (await db.select().from(workflowRules).where(eq(workflowRules.appId, appId)).orderBy(workflowRules.id)).map(toWorkflowRule)
     return {
       config: { appId, workflows },
       key: storedAppKey(app),
@@ -316,7 +316,10 @@ export type LazyResolvedApp = { config: AppConfig; loadKey: () => AppKey }
  */
 export async function loadAllApps(env: ProxyEnv): Promise<LazyResolvedApp[]> {
   await ensureSchema()
-  const [appRows, ruleRows] = await Promise.all([db.select().from(githubApps), db.select().from(workflowRules)])
+  const [appRows, ruleRows] = await Promise.all([
+    db.select().from(githubApps),
+    db.select().from(workflowRules).orderBy(workflowRules.id),
+  ])
 
   const rulesByApp = new Map<string, WorkflowRule[]>()
   for (const row of ruleRows) {

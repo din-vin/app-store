@@ -4,7 +4,6 @@ import { revalidatePath } from 'next/cache'
 import { and, eq } from 'drizzle-orm'
 import { db, ensureSchema } from '@/lib/db'
 import { workflowRules } from '@/lib/db/schema'
-import { moveAppKeyToKms } from '@/lib/migrate'
 import { requireManagedApp } from '@/lib/github-identity'
 import {
   ConfigError,
@@ -133,14 +132,4 @@ export async function deleteRule(appId: string, formData: FormData) {
   if (!Number.isSafeInteger(id)) return
   await db.delete(workflowRules).where(and(eq(workflowRules.appId, appId), eq(workflowRules.id, id)))
   revalidatePath(`/apps/${appId}`)
-}
-
-export type MoveKeyState = { error?: string }
-
-export async function moveKeyToKms(appId: string, _prev: MoveKeyState): Promise<MoveKeyState> {
-  const { app } = await requireManagedApp(appId)
-  const { error } = await moveAppKeyToKms(app)
-  if (error) return { error }
-  revalidatePath(`/apps/${appId}`)
-  return {}
 }
