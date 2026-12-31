@@ -6,13 +6,8 @@ export class KmsError extends Error {}
 
 const VERCEL_API = 'https://api.vercel.com'
 
-/**
- * Vercel Connect connector whose token may create KMS keys, such as `vercel/kms`.
- * Unset means new keys are kept encrypted in the database.
- */
-const connector = () => process.env.VERCEL_KMS_CONNECTOR?.trim()
-
-export const kmsEnabled = () => Boolean(connector())
+/** Project-linked Vercel Connect connector authorized to create KMS issuers. */
+const KMS_CONNECTOR = 'vercel/kms'
 
 /** The name of an app's key in Vercel KMS. */
 export const kmsKeyName = (appId: string) => `github-app-${appId}`
@@ -29,10 +24,7 @@ function deploymentIdentity(oidcToken: string): { teamId: string; projectId: str
 
 /** Imports a GitHub App key into Vercel KMS, usable only by this project. Returns the KMS issuer ID. */
 export async function importGitHubAppKey(appId: string, pem: string): Promise<string> {
-  const uid = connector()
-  if (!uid) throw new KmsError('VERCEL_KMS_CONNECTOR is not configured')
-
-  const [token, oidcToken] = await Promise.all([getToken(uid, { subject: { type: 'app' } }), getVercelOidcToken()])
+  const [token, oidcToken] = await Promise.all([getToken(KMS_CONNECTOR, { subject: { type: 'app' } }), getVercelOidcToken()])
   const { teamId, projectId } = deploymentIdentity(oidcToken)
   const res = await fetch(`${VERCEL_API}/v1/kms/issuers?teamId=${encodeURIComponent(teamId)}`, {
     method: 'POST',
