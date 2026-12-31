@@ -37,7 +37,7 @@ permissions:
   pull-requests: read
 
 env:
-  PROD_TOKEN_ENDPOINT: https://github-app-manager.vercel.app/api/token
+  PROD_TOKEN_ENDPOINT: https://github-app-store.vercel.app/api/token
   PROD_AUDIENCE: https://github-app-manager.vercel.app
   PROD_APP_ID: "6220512" # own-gh-logger / gh-logger-local (present in production DB)
   EXPECTED_SCOPE: "metadata:read"
@@ -131,8 +131,8 @@ jobs:
             echo ""
             echo "Pin composite actions with:"
             echo '```'
-            echo "uses: din-vin/github-token/actions/token@$TAG"
-            echo "uses: din-vin/github-token/actions/token@$major"
+            echo "uses: din-vin/app-store/actions/token@$TAG"
+            echo "uses: din-vin/app-store/actions/token@$major"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

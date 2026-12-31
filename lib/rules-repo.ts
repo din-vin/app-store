@@ -1,5 +1,5 @@
 import { deleteTokenCacheEntry, getToken, type ConnectTokenParams } from '@vercel/connect'
-import { parse, stringify } from 'yaml'
+import { parse } from 'yaml'
 import { ConfigError, asWorkflowRules, type ProxyEnv, type WorkflowRule } from '@/lib/github-app'
 import { githubGet } from '@/lib/github-api'
 
@@ -27,7 +27,7 @@ export function rulesRepo(env: ProxyEnv): RulesRepo | undefined {
   const repository = env.RULES_REPO?.trim()
   if (!repository) return undefined
   if (!REPOSITORY.test(repository)) throw new ConfigError('RULES_REPO must be owner/repo')
-  return { repository, ref: env.RULES_REF?.trim() || 'main' }
+  return { repository, ref: 'main' }
 }
 
 export const rulesFilePath = (appId: string) => `${DIRECTORY}/${appId}.yaml`
@@ -75,26 +75,6 @@ export function parseRulesFile(text: string, appId: string, ownerLogin: string):
   return asWorkflowRules(workflows, `${at} workflows`, { allowEmpty: true })
 }
 
-/** The file that would hold `rules`, for moving an app's rules out of the database. */
-export function toRulesFile(app: { name: string; ownerLogin: string }, rules: WorkflowRule[]): string {
-  return stringify({
-    name: app.name,
-    owner: app.ownerLogin,
-    workflows: Object.fromEntries(
-      rules.map((rule) => [
-        rule.jobWorkflowRef,
-        {
-          repositoryIds: rule.repositoryIds,
-          callers: rule.callers,
-          installations: rule.installations,
-          repositories: rule.repositories === '*' ? ['*'] : rule.repositories,
-          permissions: rule.permissions,
-        },
-      ]),
-    ),
-  })
-}
-
 type Entry = { name: string; type: string; sha: string }
 /** One reading of the repository. `texts` holds each file's content, or its pending request, by blob SHA. */
 type Snapshot = { files: Map<string, string>; texts: Map<string, Promise<string>>; token: string }
@@ -111,7 +91,7 @@ const readerParams = (repo: RulesRepo): ConnectTokenParams => ({
 })
 
 /** A token that can only read the rules repository. */
-export function rulesReaderToken(repo: RulesRepo): Promise<string> {
+function rulesReaderToken(repo: RulesRepo): Promise<string> {
   return getToken(RULES_CONNECTOR, readerParams(repo))
 }
 

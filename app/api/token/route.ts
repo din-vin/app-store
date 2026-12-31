@@ -3,11 +3,11 @@ import { setSpanAttributes, withSpan } from '@/lib/telemetry'
 import {
   NO_STORE,
   NUMERIC_ID,
-  appAudience,
   authorizeCaller,
   normalizeAudience,
   oauthError,
   proxyEnv,
+  serviceAudience,
   withErrorHandling,
 } from '../oidc'
 
@@ -51,9 +51,8 @@ function toScope(permissions: Permissions): string {
  * - `permissions` (optional): `all` issues every permission the installation has.
  *   Otherwise the workflow rule's permission list is used.
  * - `installation_id` (optional): the installation to issue for. It must match the
- *   workflow rule's `installations` (`own`, `*`, or account globs) and any app pin.
- *   Defaults to the app's configured installation, else the installation on the
- *   calling repository.
+ *   workflow rule's `installations` (`own`, `*`, or account globs). Defaults to the
+ *   installation on the calling repository.
  * - `audience` (optional): if sent, must equal the OIDC token's expected `aud`.
  */
 export const POST = withErrorHandling(async (req: Request) => {
@@ -87,7 +86,7 @@ export const POST = withErrorHandling(async (req: Request) => {
     ...(installationId ? { 'gh_proxy.installation_id': installationId } : {}),
   })
 
-  if (params.audience && normalizeAudience(params.audience) !== normalizeAudience(appAudience(req, env, appId))) {
+  if (params.audience && normalizeAudience(params.audience) !== normalizeAudience(serviceAudience())) {
     return oauthError(400, 'invalid_target', 'audience does not match this token service')
   }
 

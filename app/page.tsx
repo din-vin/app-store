@@ -1,35 +1,20 @@
 import { CodeBlock } from '@/components/code-block'
 
-const configExample = `GITHUB_APPS='{
-  "123456": {
-    "installationOwner": "acme",
-    "workflows": {
-      "acme/platform/.github/workflows/release.yml@refs/heads/main": {
-        "repositoryIds": ["123456789"],
-        "repositories": ["*"],
-        "permissions": { "contents": "read", "checks": "write" },
-        "installations": ["acme", "gh-*"]
-      },
-      "acme/platform/.github/workflows/lint.yml@refs/tags/v*": {
-        "repositoryIds": ["123456789"],
-        "repositories": ["platform", "infra"],
-        "permissions": { "contents": "read" }
-      }
-    }
-  },
-  "789012": {
-    "workflows": {
-      "acme/infra/.github/workflows/deploy.yml@refs/heads/main": {
-        "repositoryIds": ["987654321"],
-        "repositories": ["infra"],
-        "permissions": { "contents": "write", "pull_requests": "write" }
-      }
-    }
-  }
-}'
-OIDC_AUDIENCE=https://github-app-manager.vercel.app
-GITHUB_APP_123456_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----\\n..."
-GITHUB_APP_789012_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----\\n..."`
+const rulesExample = `name: My app
+owner: acme
+workflows:
+  acme/platform/.github/workflows/release.yml@refs/heads/main:
+    repositoryIds: ["123456789"]
+    repositories: ["*"]
+    permissions:
+      contents: read
+      checks: write
+    installations: [acme, gh-*]
+  acme/platform/.github/workflows/lint.yml@refs/tags/v*:
+    repositoryIds: ["123456789"]
+    repositories: [platform, infra]
+    permissions:
+      contents: read`
 
 const exchangeExample = `POST /api/token
 Content-Type: application/x-www-form-urlencoded
@@ -48,7 +33,7 @@ const workflowExample = `permissions:
 steps:
   - name: Get app token
     id: app
-    uses: din-vin/github-token/actions/token@main
+    uses: din-vin/app-store/actions/token@v0
     with:
       app-id: "123456"
 
@@ -60,15 +45,13 @@ steps:
 const options = [
   [
     'workflows',
-    'Required. Map of job_workflow_ref -> rule. Exact keys match first, then patterns (* stays within a path segment, ** matches anything). Unmatched workflows are denied.',
+    'Required. Workflow file and ref (job_workflow_ref) -> rule. Exact keys match first, then patterns (* stays within a path segment, ** matches anything). Unmatched workflows are denied.',
   ],
-  ['workflows[ref].repositoryIds', 'Required. Numeric GitHub repository IDs allowed to run the workflow, matched against the signed repository_id OIDC claim.'],
-  ['workflows[ref].repositories', 'Required. ["*"] for every repository in the installation, or repository names (without owner).'],
-  ['workflows[ref].permissions', 'Required, unless the token action sends permissions: all. An object of name to read, write, or admin. "*" or permissions: all asks for every permission the installation has, with no subset.'],
-  ['workflows[ref].installations', 'Optional. "own" (default) is the calling account, "*" is every installation, or a list of account-login globs such as ["acme", "gh-*"].'],
-  ['audience', 'Optional per-app aud; overrides OIDC_AUDIENCE.'],
-  ['installationId', 'Optional fixed installation ID. Requests for any other installation_id are rejected.'],
-  ['installationOwner', 'Optional org/user login. Only its installation is listed or issued for, and the workflow rule still has to allow that account.'],
+  ['repositoryIds', 'Required. Numeric GitHub repository IDs allowed to run the workflow, matched against the signed repository_id OIDC claim.'],
+  ['callers', 'Optional. Repositories that may run the workflow: owner (default) is the account that owns the workflow file, "*" is any repository, or a list of owner/repo globs.'],
+  ['installations', 'Optional. own (default) is the calling account, "*" is every installation, or a list of account-login globs such as [acme, gh-*].'],
+  ['repositories', 'Required. ["*"] for every repository in the installation, or repository names (without owner).'],
+  ['permissions', 'Required. Names with read, write, or admin, or "*" for every permission the installation has.'],
 ]
 
 export default function Page() {
@@ -91,8 +74,8 @@ export default function Page() {
       </section>
 
       <section className="flex flex-col gap-3">
-        <h2 className="text-lg font-semibold">Configuration</h2>
-        <CodeBlock code={configExample} label="Environment variables" />
+        <h2 className="text-lg font-semibold">Workflow rules</h2>
+        <CodeBlock code={rulesExample} label="apps/123456.yaml" />
         <dl className="flex flex-col gap-3 text-sm">
           {options.map(([name, desc]) => (
             <div key={name} className="flex flex-col gap-1 border-b border-border pb-3 sm:flex-row sm:gap-4">

@@ -1,114 +1,124 @@
-# GitHub App Manager
+# GitHub App Store
 
 Lets GitHub Actions workflows act as one of your GitHub Apps, without storing an app private key or a personal access token in the repository.
 
-A workflow presents its short-lived GitHub OIDC token. The service verifies it (issuer, audience, and the calling workflow against the app's rules) and issues a GitHub App installation token limited to the permissions and repositories that rule grants.
+A workflow presents the short-lived OIDC token that GitHub Actions gives it. The service checks that token against the app's rules and returns a GitHub App installation token, limited to the repositories and permissions the matching rule grants. The workflow then calls GitHub directly with it.
 
-## Token exchange API
+- [Get started](#get-started)
+- [Workflow rules](#workflow-rules)
+- [Actions](#actions)
+- [API](#api)
+- [Good to know](#good-to-know)
+- [How it's set up](#how-its-set-up)
+- [Development](#development)
 
-The endpoint follows [RFC 8693 OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693).
+## Get started
 
+1. Sign in with GitHub at [github-app-store.vercel.app](https://github-app-store.vercel.app).
+2. [Create a GitHub App](https://github-app-store.vercel.app/apps/new) for your account or an organization you administer, and choose its permissions. GitHub asks you to confirm, and then to install the app.
+3. On the app's page, add a rule for the workflow that may use it. See [Workflow rules](#workflow-rules).
+4. Use the app in that workflow. The job needs `id-token: write`:
+
+```yaml
+jobs:
+  issues:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: din-vin/app-store/actions/cli@v0
+        with:
+          app-id: "123456"
+          run: gh issue list --repo ${{ github.repository }}
 ```
-POST https://github-app-manager.vercel.app/api/token
-Content-Type: application/x-www-form-urlencoded
 
-grant_type=urn:ietf:params:oauth:grant-type:token-exchange
-&subject_token=<GitHub Actions OIDC token>
-&subject_token_type=urn:ietf:params:oauth:token-type:id_token
-&requested_token_type=urn:ietf:params:oauth:token-type:access_token
-&audience=https://github-app-manager.vercel.app
-&app_id=<GitHub App ID>
-&installation_id=<installation ID>
-```
+## Workflow rules
 
-| Parameter | Required | Description |
+A workflow that matches no rule gets no token. Each rule has:
+
+| Field | Required | Description |
 | --- | --- | --- |
-| `grant_type` | yes | `urn:ietf:params:oauth:grant-type:token-exchange` |
-| `subject_token` | yes | The workflow's OIDC token. Its `aud` must be `https://github-app-manager.vercel.app`, unless the app has its own audience configured. |
-| `subject_token_type` | yes | `urn:ietf:params:oauth:token-type:id_token` (`…:jwt` is also accepted). |
-| `requested_token_type` | no | `urn:ietf:params:oauth:token-type:access_token` |
-| `audience` | no | This token service (the OIDC token's `aud`). If sent, it must match. |
-| `app_id` | yes | The GitHub App ID. |
-| `installation_id` | no | Installation to issue the token for. It must match the workflow rule's `installations`: `own` (the default) is the calling repository's account, `*` is every installation of the app, and a list is account-login globs such as `gh-*`. An app pin (`installationId` or `installationOwner`) still narrows that set. Defaults to the pin, else the installation on the calling repository. |
+| Workflow | yes | The workflow file and branch or tag, as `owner/repo/.github/workflows/file.yml@refs/heads/main`. It is matched against the `job_workflow_ref` claim, so for a reusable workflow it names the shared file, not its caller. `*` matches within one path segment and `**` matches anything. An exact match is preferred over a pattern. |
+| `repositoryIds` | yes | Numeric IDs of the repositories that may run the workflow. Get one with `gh api repos/OWNER/REPO --jq .id`. A repository that is deleted and created again under the same name gets a new ID, so it loses access. |
+| `callers` | no | Names of the repositories that may run the workflow, checked as well as the IDs. `owner` (the default) is any repository of the account that owns the workflow file, `"*"` is any repository, and a list holds patterns such as `["acme/*", "partner/deploy"]`. Set it when a repository of another account calls a reusable workflow. |
+| `installations` | no | The accounts a token can be issued for. `own` (the default) is the account of the calling repository, `"*"` is every installation of the app, and a list holds account patterns such as `["acme", "gh-*"]`. |
+| `repositories` | yes | What the token can reach: `["*"]` for every repository in the installation, or a list of names without the owner. |
+| `permissions` | yes | The token's permissions, as `name: read`, `write` or `admin`. `"*"` grants every permission the installation has. |
 
-A JSON body with the same fields also works.
-
-Success (`200`):
-
-```json
-{
-  "access_token": "ghs_…",
-  "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
-  "token_type": "Bearer",
-  "expires_in": 3599,
-  "scope": "contents:read issues:write"
-}
-```
-
-Errors use the OAuth error format, for example `{"error": "access_denied", "error_description": "No workflow rule matches …"}`. Codes: `unsupported_grant_type`, `invalid_request` (missing or invalid parameter or subject token), `invalid_target` (unknown app, audience mismatch, installation not allowed or app not installed), `access_denied` (`403`, no matching workflow rule).
-
-### List installations
-
-Both endpoints authenticate with the workflow's OIDC token as a Bearer token. The same workflow-rule checks as the token exchange apply, and the rows are the installations a token can be issued for. Each rule's `installations` selects the calling account (`own`, the default), every installation (`*`), or account-login globs. An env-configured `installationId` or `installationOwner` narrows that set further. No app JWT is ever handed out.
-
-#### All apps
-
-```
-GET https://github-app-manager.vercel.app/api/installations
-Authorization: Bearer <GitHub Actions OIDC token>
-```
-
-Returns one flat row per installation, across every app whose workflow rule allows this caller. Apps whose rules don't match are left out, and so are apps with their own audience configured. Each row is `app_id` and `installation_id`:
-
-```json
-[
-  { "app_id": "123456", "installation_id": 4567, "account": { "login": "acme", "type": "Organization" }, "repository_selection": "all", "permissions": { "contents": "read" } },
-  { "app_id": "789012", "installation_id": 8910, "account": { "login": "octo", "type": "User" }, "repository_selection": "selected", "permissions": { "issues": "write" } }
-]
-```
-
-#### One app
-
-```
-GET https://github-app-manager.vercel.app/api/apps/<app_id>/installations
-Authorization: Bearer <GitHub Actions OIDC token>
-```
-
-Returns that app's installations in the same flat shape. Errors use the same OAuth error format as the token exchange.
-
-```json
-[
-  { "app_id": "123456", "installation_id": 4567, "account": { "login": "acme", "type": "Organization" }, "repository_selection": "all", "permissions": { "contents": "read" } }
-]
-```
-
-The `access_token` is a normal installation token, so it works directly against `https://api.github.com`, with `gh`, and with Octokit. The job needs `permissions: id-token: write` to request the OIDC token.
+Edit rules on the app's page, or [keep them as files in a repository](#rules-in-a-repository).
 
 ## Actions
 
-This repository provides four actions. All of them request the OIDC token and call the service for you. None of them change `GITHUB_TOKEN` or export environment variables, so the rest of the job keeps the normal workflow token.
-
 | Action | Use it to |
 | --- | --- |
-| `din-vin/github-token/actions/token@main` | Get the app token as a masked step output. |
-| `din-vin/github-token/actions/cli@main` | Run a shell script with `gh` authenticated as the app. |
-| `din-vin/github-token/actions/nodejs@main` | Run JavaScript with an Octokit client authenticated as the app. |
-| `din-vin/github-token/actions/installations@main` | Output the installations of every app the workflow may use (or one app), ready for a job matrix. |
+| [`din-vin/app-store/actions/cli`](#gh-cli) | Run a shell script with `gh` authenticated as the app. |
+| [`din-vin/app-store/actions/nodejs`](#octokit) | Run JavaScript with an Octokit client authenticated as the app. |
+| [`din-vin/app-store/actions/token`](#token) | Get the app token as a masked step output. |
+| [`din-vin/app-store/actions/installations`](#installations) | List the installations the workflow may use, ready for a job matrix. |
 
-Each action runs the exchange inline in its own `action.yml`, with no shared scripts.
+They request the OIDC token and call the service for you. None of them change `GITHUB_TOKEN` or export environment variables, so the rest of the job keeps the normal workflow token.
 
-Common inputs:
+`@v0` follows the latest `v0` release. To rule out unexpected changes, pin a commit SHA instead.
+
+Inputs:
 
 | Input | Required | Default | Description |
 | --- | --- | --- | --- |
 | `app-id` | yes (optional for `installations`) | | The GitHub App ID. |
-| `installation-id` | no | configured / calling repo | Installation to issue the token for. Not used by `installations`. |
-| `token-endpoint` | no | `https://github-app-manager.vercel.app/api/token` | Token exchange endpoint. |
-| `audience` | no | endpoint origin | `aud` for the OIDC token. Only set this if the app has its own audience configured. |
+| `run` | yes, for `cli` and `nodejs` | | The script to run. |
+| `installation-id` | no | the calling repository's installation | Installation to issue the token for. Not used by `installations`. |
+| `permissions` | no | the rule's permissions | `all` asks for every permission the installation has. It is refused unless the rule grants them all. Not used by `installations`. |
+| `result-encoding` | no | `json` | `nodejs` only. How `result` is encoded: `json` or `string`. |
+| `token-endpoint` | no | this service | Token exchange endpoint. |
+| `audience` | no | origin of `token-endpoint` | The OIDC token's `aud`. If you set `token-endpoint` to `https://github-app-store.vercel.app/api/token`, set this to `https://github-app-manager.vercel.app`. |
 
-### Exchange: `din-vin/github-token/actions/token`
+### gh CLI
 
-Outputs the token, masked in logs. It's only available where you reference it, so pass it to the steps that need it.
+Runs `run` with `GH_TOKEN` set to the app token, for that step only. Outputs `scope`, the granted permissions.
+
+```yaml
+- uses: din-vin/app-store/actions/cli@v0
+  with:
+    app-id: "123456"
+    run: |
+      gh repo list ${{ github.repository_owner }} --limit 20
+      gh issue create --repo ${{ github.repository }} --title "Opened by the app" --body "Hello"
+```
+
+### Octokit
+
+Runs `run` through `actions/github-script`. `octokit` (also `github`), `context`, `core`, `exec`, `glob`, `io` and `require` are available. The returned value becomes the `result` output, and `scope` holds the granted permissions.
+
+```yaml
+- id: repos
+  uses: din-vin/app-store/actions/nodejs@v0
+  with:
+    app-id: "123456"
+    run: |
+      const { data } = await octokit.rest.apps.listReposAccessibleToInstallation()
+      return data.repositories.map((r) => r.full_name)
+
+- run: echo "$REPOS"
+  env:
+    REPOS: ${{ steps.repos.outputs.result }}
+```
+
+### Token
+
+Outputs the token, masked in logs. Pass it only to the steps that need it.
+
+```yaml
+- name: Get app token
+  id: app
+  uses: din-vin/app-store/actions/token@v0
+  with:
+    app-id: "123456"
+
+- name: Use it in one step
+  run: gh issue list --repo ${{ github.repository }}
+  env:
+    GH_TOKEN: ${{ steps.app.outputs.access-token }}
+```
 
 | Output | Description |
 | --- | --- |
@@ -116,53 +126,11 @@ Outputs the token, masked in logs. It's only available where you reference it, s
 | `expires-in` | Seconds until it expires. |
 | `scope` | Granted permissions, as `name:level` separated by spaces. |
 
-```yaml
-- name: Get app token
-  id: app
-  uses: din-vin/github-token/actions/token@main
-  with:
-    app-id: "123456"
+### Installations
 
-- name: Use it in one step
-  run: gh issue list
-  env:
-    GH_TOKEN: ${{ steps.app.outputs.access-token }}
-```
+Lists the installations the workflow may get tokens for, across every app or, with `app-id`, for one app. `v0.1.0` needs `token-endpoint` and `audience` set as below, because its default address only redirects. Later versions don't.
 
-To give every later step the app token, set it at the job level yourself, for example `echo "GH_TOKEN=${{ steps.app.outputs.access-token }}" >> "$GITHUB_ENV"`.
-
-### gh CLI: `din-vin/github-token/actions/cli`
-
-Runs `run` with `GH_TOKEN` set to the app token, for that step only.
-
-```yaml
-- uses: din-vin/github-token/actions/cli@main
-  with:
-    app-id: "123456"
-    run: |
-      gh repo list ${{ github.repository_owner }} --limit 20
-      gh issue create --title "Opened by the app" --body "Hello"
-```
-
-### Octokit: `din-vin/github-token/actions/nodejs`
-
-Runs `run` through `actions/github-script` with an Octokit client authenticated as the app. `octokit` (also `github`), `context`, `core`, `exec`, `glob`, `io` and `require` are available. The returned value becomes the `result` output.
-
-```yaml
-- id: repos
-  uses: din-vin/github-token/actions/nodejs@main
-  with:
-    app-id: "123456"
-    run: |
-      const { data } = await octokit.rest.apps.listReposAccessibleToInstallation()
-      return data.repositories.map((r) => r.full_name)
-
-- run: echo '${{ steps.repos.outputs.result }}'
-```
-
-### Installations: `din-vin/github-token/actions/installations`
-
-Outputs the installations the workflow may get tokens for. Leave out `app-id` to list them across every app, or set it to list one app's. Every entry has the same shape, so it plugs straight into `matrix.include` and runs one job per installation:
+This runs one job per installation:
 
 ```yaml
 jobs:
@@ -175,7 +143,10 @@ jobs:
       count: ${{ steps.list.outputs.count }}
     steps:
       - id: list
-        uses: din-vin/github-token/actions/installations@main
+        uses: din-vin/app-store/actions/installations@v0
+        with:
+          token-endpoint: https://github-app-store.vercel.app/api/token
+          audience: https://github-app-manager.vercel.app
 
   per-installation:
     needs: installations
@@ -189,7 +160,7 @@ jobs:
         include: ${{ fromJSON(needs.installations.outputs.installations) }}
     name: ${{ matrix.account.login }} (app ${{ matrix.app_id }})
     steps:
-      - uses: din-vin/github-token/actions/cli@main
+      - uses: din-vin/app-store/actions/cli@v0
         with:
           app-id: ${{ matrix.app_id }}
           installation-id: ${{ matrix.installation_id }}
@@ -201,9 +172,88 @@ jobs:
 | `installations` | JSON array of `{ app_id, installation_id, account: { login, type }, repository_selection, permissions }`. |
 | `count` | Number of installations. |
 
-## Without the actions: inline exchange step
+## API
 
-Call the endpoint from a plain `run` step and output the token. Then set it in `env` of only the step that uses Octokit, under a name other than `GITHUB_TOKEN` (here `APP_TOKEN`), so other steps keep the normal workflow token.
+The service is at `https://github-app-store.vercel.app`. The older address `https://github-app-manager.vercel.app` redirects there, and it is still the audience: request the OIDC token with `aud` set to `https://github-app-manager.vercel.app`.
+
+### Exchange a token
+
+`POST /api/token` follows [RFC 8693 OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693).
+
+```
+POST https://github-app-store.vercel.app/api/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn:ietf:params:oauth:grant-type:token-exchange
+&subject_token=<GitHub Actions OIDC token>
+&subject_token_type=urn:ietf:params:oauth:token-type:id_token
+&app_id=<GitHub App ID>
+```
+
+| Parameter | Required | Description |
+| --- | --- | --- |
+| `grant_type` | yes | `urn:ietf:params:oauth:grant-type:token-exchange` |
+| `subject_token` | yes | The workflow's OIDC token. |
+| `subject_token_type` | yes | `urn:ietf:params:oauth:token-type:id_token` (`…:jwt` is also accepted). |
+| `app_id` | yes | The GitHub App ID. |
+| `installation_id` | no | Installation to issue the token for. The rule's `installations` must allow it. Defaults to the installation on the calling repository. |
+| `permissions` | no | `all` asks for every permission the installation has. It is refused unless the rule grants them all. |
+| `requested_token_type` | no | `urn:ietf:params:oauth:token-type:access_token` |
+| `audience` | no | If sent, it must match the OIDC token's `aud`. |
+
+A JSON body with the same fields also works. Success (`200`):
+
+```json
+{
+  "access_token": "ghs_…",
+  "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+  "token_type": "Bearer",
+  "expires_in": 3599,
+  "scope": "contents:read issues:write"
+}
+```
+
+The `access_token` is a normal installation token, so it works against `https://api.github.com`, with `gh`, and with Octokit.
+
+### List installations
+
+| Endpoint | Returns |
+| --- | --- |
+| `GET /api/installations` | The installations of every app whose rules allow this workflow. Other apps are left out. |
+| `GET /api/apps/<app_id>/installations` | The installations of one app. |
+
+Send the OIDC token as `Authorization: Bearer <token>`. The same rules apply as for a token exchange, and only installations a token can be issued for are listed:
+
+```json
+[
+  {
+    "app_id": "123456",
+    "installation_id": 4567,
+    "account": { "login": "acme", "type": "Organization" },
+    "repository_selection": "all",
+    "permissions": { "contents": "read" }
+  }
+]
+```
+
+### Errors
+
+Errors use the OAuth format, for example `{"error": "access_denied", "error_description": "Workflow is not allowed to use this GitHub App"}`.
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `invalid_request` | 400 | A parameter is missing or invalid, or the OIDC token is not valid. |
+| `unsupported_grant_type` | 400 | `grant_type` is not the token exchange one. |
+| `invalid_target` | 400 | Unknown app, wrong audience, or the app is not installed or allowed there. |
+| `invalid_token` | 401 | The Bearer token is missing or not valid (listing only). |
+| `access_denied` | 403 | No rule allows this workflow, repository or permission request. |
+| `server_error` | 500, 502 | The service or GitHub failed. |
+
+Token and installation responses can carry an `x-trace-id` header. Include it when reporting a problem.
+
+### Without the actions
+
+Call the endpoint from a plain `run` step, then pass the token to only the step that needs it:
 
 ```yaml
 permissions:
@@ -211,24 +261,22 @@ permissions:
   contents: read
 
 env:
-  TOKEN_ENDPOINT: https://github-app-manager.vercel.app/api/token
+  TOKEN_ENDPOINT: https://github-app-store.vercel.app/api/token
+  TOKEN_AUDIENCE: https://github-app-manager.vercel.app
   APP_ID: "123456"
 
 jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
+      - uses: actions/checkout@v7
       - run: npm install @octokit/rest
 
       - name: Exchange OIDC token for app token
         id: app
         run: |
           subject_token=$(curl -fsS -G "$ACTIONS_ID_TOKEN_REQUEST_URL" \
-            --data-urlencode "audience=${TOKEN_ENDPOINT%/api/token}" \
+            --data-urlencode "audience=$TOKEN_AUDIENCE" \
             -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" | jq -r '.value')
           echo "::add-mask::$subject_token"
 
@@ -236,7 +284,6 @@ jobs:
             --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:token-exchange' \
             --data-urlencode "subject_token=$subject_token" \
             --data-urlencode 'subject_token_type=urn:ietf:params:oauth:token-type:id_token' \
-            --data-urlencode "audience=${TOKEN_ENDPOINT%/api/token}" \
             --data-urlencode "app_id=$APP_ID" | jq -r '.access_token')
           echo "::add-mask::$access_token"
           echo "access-token=$access_token" >> "$GITHUB_OUTPUT"
@@ -264,42 +311,34 @@ const { data: issue } = await octokit.rest.issues.create({
 console.log(`Created ${issue.html_url}`)
 ```
 
-## Notes
+## Good to know
 
-- **Token lifetime:** installation tokens last up to one hour (see `expires-in`). Exchange a new one in each job rather than sharing one across a workflow.
-- **Permissions:** the token only has the permissions configured on the matching workflow rule. A call that needs more fails with GitHub's usual `403`/`404`.
-- **Repositories:** the token can only reach the repositories listed on the matching workflow rule (`["*"]` means every repository in the installation).
-- **Callers:** a workflow rule matches the `job_workflow_ref` claim, which names the workflow file. A reusable workflow has the same `job_workflow_ref` in every repository that calls it, so each rule also limits which repositories may run it through `callers`. The default, `owner`, accepts only repositories of the account that owns the workflow file. Use a list of `owner/repo` globs (for example `["acme/*", "partner/deploy"]`) to allow other accounts, or `"*"` for any repository.
-- **Repository IDs:** each rule also requires the numeric GitHub `repository_id` values allowed to run it. Obtain them with `gh api repos/OWNER/REPO --jq .id` and configure them alongside the caller name filter. The service checks this signed OIDC claim as well as repository names, so deleting and recreating a repository with the same name does not preserve access. Existing rules without IDs deny requests until updated.
-- **Using the actions from other repositories:** `uses: din-vin/github-token/actions/…@main` works from any repository only if this repository is public. If it's private, allow access under **Settings → Actions → General → Access**, or copy the inline step instead. Pin to a tag or commit SHA rather than `@main` for stable workflows.
-- **Calling GitHub:** the service only issues tokens. Requests go straight from the workflow to `https://api.github.com` with the issued token; nothing is forwarded through this service.
-- **Debugging:** every token endpoint response includes an `x-trace-id` header. Include it when reporting a failed exchange.
+- **Lifetime:** tokens last up to one hour. Exchange a new one in each job rather than sharing one across a workflow.
+- **Missing access:** a call that needs more than the rule grants fails with GitHub's usual `403` or `404`.
+- **Moved apps:** when an app is transferred to another owner, or its owner is renamed, its rules stop applying and need to be set up again.
+- **Traffic:** the service only issues tokens. Workflows call `https://api.github.com` themselves.
 
+## How it's set up
 
-## GitHub sign-in
+The service is a Next.js app on Vercel with a Postgres database. Two [Vercel Connect](https://vercel.com/docs/connect) connectors are attached to the project: `github/app-store` for sign-in and the rules repository, and `vercel/kms` for app keys.
 
-People sign in with GitHub through the `github/app-store` [Vercel Connect](https://vercel.com/docs/connect) connector, so this project holds no GitHub client secret. Attach the connector to this project and set `SESSION_SECRET` in each environment to at least 32 random characters. It encrypts the session cookie. Create one with `openssl rand -base64 32`.
+### GitHub sign-in
+
+People sign in through the `github/app-store` connector, so this project holds no GitHub client secret.
 
 The first sign-in can ask twice: once to sign in, and once to let the service read the person's organizations. Vercel Connect keeps the second approval, so later sign-ins skip it. A GitHub token is only used if it belongs to the account that signed in.
 
 Only the owner of an account or an active admin of an organization may manage its apps. This is checked with GitHub on every page load. An organization that GitHub does not confirm is left out.
 
-## Keys in Vercel KMS
+### Keys in Vercel KMS
 
-Attach the `vercel/kms` [Vercel Connect](https://vercel.com/docs/connect) connector to this project with permission to create KMS keys. The service uses that connector directly; no connector environment variable is needed. A new app's private key then goes straight into Vercel KMS as `github-app-<app id>`, usable only by this project in the environment that created it, and is not kept in the database. The service signs with its own deployment identity, so signing needs no token.
+A new app's private key goes straight into Vercel KMS as `github-app-<app id>`. Only this project can use it, in the environment that created it. The service signs with its own deployment identity, so signing needs no token.
 
-If KMS refuses a new key, the key is kept encrypted in the database, because GitHub hands it out only once. The app's page shows where its key is, and [the migration](#moving-existing-rules-and-keys) moves it. The stored copy is removed only after GitHub accepts a signature made in KMS. A version of this service without KMS support cannot sign for an app whose key was moved.
+If KMS refuses a new key, the key is kept encrypted in the database, because GitHub hands it out only once. The app's page shows where its key is.
 
-## Rules in a repository
+### Rules in a repository
 
-By default the workflow rules are edited on each app's page and stored in the database. To keep them as files, where access changes through commits and pull requests, set:
-
-| Variable | Value |
-| --- | --- |
-| `RULES_REPO` | `owner/repo` that holds the rules. |
-| `RULES_REF` | Optional branch. Defaults to `main`. |
-
-The repository is read through the `github/app-store` [Vercel Connect](https://vercel.com/docs/connect) connector. Attach it to this project and install its GitHub App on that repository only, with `contents: read`. Each token is limited to reading that repository.
+Rules can be kept as files in a repository, so that access changes through commits and pull requests. The service reads the `main` branch through the `github/app-store` connector, whose GitHub App is installed on that repository only, with a token that can do nothing but read it.
 
 `apps/<app id>.yaml` holds all the rules of one app:
 
@@ -312,7 +351,7 @@ workflows:
     callers: [acme/caller] # owner (default), "*", or a list
     installations: "*" # own (default), "*", or a list of accounts
     repositories: ["*"]
-    permissions:
+    permissions: # or "*" for every permission the installation has
       metadata: read
       administration: write
 ```
@@ -321,41 +360,6 @@ workflows:
 - If the repository can't be read, or a file is invalid or names another owner than the app has now, requests are denied. They never fall back to the database rules.
 - A change applies within about a minute.
 - **Anyone who can push to that branch decides who gets tokens.** Protect it.
-- The app's page shows its current rules as a file, ready to commit.
-
-### Moving existing rules and keys
-
-A workflow on the `RULES_REF` branch of the rules repository, started by hand, can move what is still in the database through `/api/migrate`. Nothing else moves rules or keys. It authenticates with its OIDC token as a Bearer token, like the installation endpoints. `owners` names the accounts whose apps are included.
-
-| Endpoint | What it does |
-| --- | --- |
-| `GET /api/migrate?owners=acme` | Returns a rules file for each app that has database rules and no file yet, and says where each app's key is. Rules without repository IDs grant nothing and can't be written to a file, so they are listed under `skipped`. If such a rule also denies a workflow that another rule would allow, the app fails instead, until you complete or delete the rule. |
-| `POST /api/migrate?owners=acme` | Moves each app's key into Vercel KMS. An app that fails keeps its stored key. Safe to run again. If a run was cut off between the import and the check, delete that app's `github-app-<id>` key in KMS first, but only while the app's page still says its key is in the database. |
-
-## CI smoke URLs
-
-OIDC **scenarios run in this repo** (`test-sanity.yml` and the other `test-*.yml` workflows). `gh-app-tests` only provides fixture repos:
-
-| Fixture | Role |
-| --- | --- |
-| `gh-app-tests/private-repo` | private contents / issues allow |
-| `gh-app-tests/restricted-repo` | cross-repo deny / allow |
-| `gh-app-tests/public-repo` | public contrast |
-
-Vercel already creates a **GitHub Deployment** for each deploy: environment `Preview` or `Production` (same names as Vercel) and `environment_url` set to the Vercel URL.
-
-`Sanity` (`test-sanity.yml`) waits for that GitHub Deployment, tests the Vercel URL, and writes the check result back onto the same deployment (`log_url` = the Actions run). It still publishes the `Sanity` commit status used as the Vercel Deployment Check. Jobs that need an environment use GitHub `Preview` / `Production` with `deployment: false`, so Actions does not create a second deployment. Fork PRs are skipped. Scenario jobs publish `report.json` / JUnit; actions scenarios exercise `./actions/token` + `./actions/cli`.
-
-## Release
-
-
-GitHub Actions → **release** (workflow dispatch) on `main`:
-
-1. **preview Sanity** — runs in-repo `test-sanity.yml` against `github-app-store-preview.vercel.app`
-2. **tag + GitHub Release** — creates `vX.Y.Z` and moving major tag (`v1`, …) for pinning `uses: din-vin/github-token/actions/…@vX.Y.Z`
-3. **post-prod oidc smoke** — exchanges against production `https://github-app-manager.vercel.app` (app `6220512`, `metadata:read`) and asserts allow/deny
-
-Preview deploys need `VERCEL_AUTOMATION_BYPASS_SECRET` for protected Preview URLs.
 
 ## Development
 
@@ -364,3 +368,25 @@ pnpm install
 pnpm dev
 pnpm test
 ```
+
+The endpoint tests need a scratch Postgres database and are skipped without one. See the top of [`test/token-route.test.ts`](test/token-route.test.ts).
+
+### Tests in CI
+
+`test-sanity.yml` runs the other `test-*.yml` workflows against each deployment. They exchange real OIDC tokens and use these repositories:
+
+| Repository | Used for |
+| --- | --- |
+| `gh-app-tests/private-repo` | Allowed access to private contents and issues |
+| `gh-app-tests/restricted-repo` | Access denied and allowed across repositories |
+| `gh-app-tests/public-repo` | Comparison with a public repository |
+
+It waits for the GitHub deployment that Vercel creates, tests its address, and writes the result back to that deployment and to the `Sanity` commit status, which Vercel uses as a deployment check. Pull requests from forks are skipped.
+
+### Release
+
+Merging to `main` deploys the service. To publish a new version of the actions, run the **release** workflow on `main`. It:
+
+1. runs the tests against the preview site,
+2. creates the tag `vX.Y.Z` with a GitHub release, and moves the major tag (such as `v0`),
+3. checks that production allows and denies as expected.

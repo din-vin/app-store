@@ -60,6 +60,7 @@ export async function saveRule(appId: string, _prev: RuleState, formData: FormDa
     throw error
   }
 
+  const allPermissions = formData.get('all_permissions') === 'true'
   // Only permissions the app itself holds can be granted, never above the app's level.
   const permissions: Permissions = {}
   for (const [name, appLevel] of Object.entries(app.permissions)) {
@@ -93,7 +94,7 @@ export async function saveRule(appId: string, _prev: RuleState, formData: FormDa
   let callers: CallerFilter
   try {
     asRepositories(repositories, 'Repositories')
-    asPermissions(permissions, 'Permissions')
+    if (!allPermissions) asPermissions(permissions, 'Permissions')
     installations = asInstallations(installationValue, 'Installations')
     callers = asCallers(callerValue, 'Callers')
   } catch (error) {
@@ -101,7 +102,6 @@ export async function saveRule(appId: string, _prev: RuleState, formData: FormDa
     throw error
   }
 
-  const allPermissions = formData.get('all_permissions') === 'true'
   await ensureSchema()
   await db
     .insert(workflowRules)

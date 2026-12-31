@@ -14,9 +14,9 @@ inputs:
   token-endpoint:
     description: Token exchange endpoint. Installations are listed from the same origin.
     required: false
-    default: https://github-app-manager.vercel.app/api/token
+    default: https://github-app-store.vercel.app/api/token
   audience:
-    description: '`aud` of the OIDC token. Defaults to the token endpoint origin.'
+    description: '`aud` of the OIDC token. Defaults to https://github-app-manager.vercel.app for the default endpoint, else the token endpoint origin.'
     required: false
     default: ''
 
@@ -43,7 +43,10 @@ runs:
         [[ -z "$INPUT_APP_ID" || "$INPUT_APP_ID" =~ ^[0-9]+$ ]] || { echo "::error::app-id must be the numeric GitHub App ID."; exit 1; }
 
         origin=$(printf '%s' "$INPUT_TOKEN_ENDPOINT" | sed -E 's#^(https?://[^/]+).*#\1#')
-        audience="${INPUT_AUDIENCE:-$origin}"
+        default_audience="$origin"
+        # The service moved to this address but kept its audience. curl drops the Bearer token on the old one's redirect.
+        [[ "$origin" != "https://github-app-store.vercel.app" ]] || default_audience=https://github-app-manager.vercel.app
+        audience="${INPUT_AUDIENCE:-$default_audience}"
         workdir=$(mktemp -d)
         trap 'rm -rf "$workdir"' EXIT
 
