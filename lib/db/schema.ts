@@ -1,7 +1,7 @@
 import { boolean, pgTable, text, timestamp, jsonb, serial, uniqueIndex } from 'drizzle-orm/pg-core'
 import type { Permissions } from '@/lib/github-app'
 
-// User IDs in these tables are Auth0 `sub` values (e.g. `github|123`).
+// User IDs in these tables are `github|` and the GitHub user ID (e.g. `github|123`).
 
 /** GitHub Apps created through the manifest flow. Secrets are AES-256-GCM encrypted. */
 export const githubApps = pgTable('github_apps', {

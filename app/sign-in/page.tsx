@@ -23,7 +23,7 @@ export default async function SignInPage({
         <p role="alert" className="rounded-md border border-border p-3 text-sm text-destructive">
           {error === 'start'
             ? 'Could not start GitHub sign-in. Try again.'
-            : 'Your GitHub session expired or is missing. Sign in again.'}
+            : 'app-store has no access to your GitHub organizations yet. Continue with GitHub and approve it.'}
         </p>
       )}
       <GithubSignIn />

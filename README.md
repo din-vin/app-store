@@ -276,6 +276,14 @@ console.log(`Created ${issue.html_url}`)
 - **Debugging:** every token endpoint response includes an `x-trace-id` header. Include it when reporting a failed exchange.
 
 
+## GitHub sign-in
+
+People sign in with GitHub through the `github/app-store` [Vercel Connect](https://vercel.com/docs/connect) connector, so this project holds no GitHub client secret. Attach the connector to this project and set `SESSION_SECRET` in each environment to at least 32 random characters. It encrypts the session cookie. Create one with `openssl rand -base64 32`.
+
+The first sign-in can ask twice: once to sign in, and once to let the service read the person's organizations. Vercel Connect keeps the second approval, so later sign-ins skip it. A GitHub token is only used if it belongs to the account that signed in.
+
+Only the owner of an account or an active admin of an organization may manage its apps. This is checked with GitHub on every page load. An organization that GitHub does not confirm is left out.
+
 ## Keys in Vercel KMS
 
 Attach the `vercel/kms` [Vercel Connect](https://vercel.com/docs/connect) connector to this project with permission to create KMS keys. The service uses that connector directly; no connector environment variable is needed. A new app's private key then goes straight into Vercel KMS as `github-app-<app id>`, usable only by this project in the environment that created it, and is not kept in the database. The service signs with its own deployment identity, so signing needs no token.
@@ -289,8 +297,9 @@ By default the workflow rules are edited on each app's page and stored in the da
 | Variable | Value |
 | --- | --- |
 | `RULES_REPO` | `owner/repo` that holds the rules. |
-| `RULES_APP_ID` | A GitHub App created in this service and installed on that repository with `contents: read`. |
 | `RULES_REF` | Optional branch. Defaults to `main`. |
+
+The repository is read through the `github/app-store` [Vercel Connect](https://vercel.com/docs/connect) connector. Attach it to this project and install its GitHub App on that repository only, with `contents: read`. Each token is limited to reading that repository.
 
 `apps/<app id>.yaml` holds all the rules of one app:
 
@@ -325,7 +334,7 @@ A workflow on the `RULES_REF` branch of the rules repository, started by hand, c
 
 ## CI smoke URLs
 
-OIDC **scenarios run in this repo** (`test-*.yml`, shown as `test: …`; `test: sanity` runs them all). `gh-app-tests` only provides fixture repos:
+OIDC **scenarios run in this repo** (`test-sanity.yml` and the other `test-*.yml` workflows). `gh-app-tests` only provides fixture repos:
 
 | Fixture | Role |
 | --- | --- |

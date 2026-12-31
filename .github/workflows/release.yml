@@ -1,7 +1,7 @@
 name: release
 
 # Gates a GitHub Release (for pinning composite actions) on the in-repo Sanity
-# suite (sanity-tests) against preview, then runs a post-prod smoke against the
+# suite (test-sanity.yml) against preview, then runs a post-prod smoke against the
 # production token URL.
 on:
   workflow_dispatch:
@@ -16,7 +16,7 @@ on:
         required: false
         type: string
       skip_preview_suite:
-        description: Skip preview Sanity (sanity-tests) gate
+        description: Skip preview Sanity (test-sanity.yml) gate
         type: boolean
         default: false
       skip_post_prod:

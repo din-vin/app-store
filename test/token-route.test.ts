@@ -34,6 +34,8 @@ let files: Record<string, string> = {}
 let appOwner = 'acme'
 let requested: unknown
 let kmsStatus = 200
+/** How many times KMS does not find a new key yet. */
+let kmsMisses = 0
 const imported: string[] = []
 
 async function fakeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
@@ -43,6 +45,10 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
     return Response.json({ keys: [{ ...idp.publicKey.export({ format: 'jwk' }), kid: 'k', alg: 'RS256', use: 'sig' }] })
   }
   if (pathname.endsWith('/sign/message')) {
+    if (pathname.includes('/iss_new/') && kmsMisses > 0) {
+      kmsMisses--
+      return Response.json({ error: { code: 'not_found', message: 'Issuer not found' } }, { status: 404 })
+    }
     const message = Buffer.from((await request.json()).message, 'base64')
     const signature = sign(appKey, message).toString('base64')
     return Response.json({ signature, keyId: 'k', algorithm: 'RS256', fingerprint: 'f' })
@@ -129,7 +135,6 @@ before(async () => {
     OIDC_ISSUER: 'https://idp.test',
     VERCEL_OIDC_TOKEN: `${part({ alg: 'none' })}.${part({ owner_id: 't', project_id: 'p', environment: 'production', iat: now, exp: now + 3600 })}.x`,
     RULES_REPO: 'acme/rules',
-    RULES_APP_ID: '9',
   })
   globalThis.fetch = fakeFetch as typeof fetch
   Date.now = () => realNow() + skew
@@ -276,10 +281,12 @@ test('only a hand-started workflow on the rules repository may move rules and ke
 
   await t.test('keys move once, and only for the named owners', async () => {
     kmsStatus = 200
+    kmsMisses = 2
     imported.length = 0
     assert.deepEqual((await call(POST, FROM_RULES_REPO)).body.map((app: any) => app.status), ['already_in_kms', 'moved'])
     assert.deepEqual((await call(POST, FROM_RULES_REPO)).body.map((app: any) => app.status), ['already_in_kms', 'already_in_kms'])
     assert.deepEqual(imported, ['github-app-9'])
+    assert.equal(kmsMisses, 0)
     const moved = await stored('9')
     assert.deepEqual([moved.privateKeyEnc, moved.kmsIssuerId], ['', 'iss_new'])
     assert.equal((await stored('11')).privateKeyEnc, 'v1.a.b.c')

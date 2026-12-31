@@ -61,6 +61,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/workflows/test-sanity.yml'
       - '.github/workflows/test-*.yml'
       - '.github/actions/oidc-scenario/**'
       - 'actions/token/**'

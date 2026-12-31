@@ -1,10 +1,11 @@
+import { VercelKmsError } from '@vercel/kms'
 import { and, eq, isNull } from 'drizzle-orm'
 import { storedAppKey } from '@/lib/app-key'
 import { syncAppOwner } from '@/lib/app-owner-sync'
 import { db, ensureSchema } from '@/lib/db'
 import { githubApps, workflowRules } from '@/lib/db/schema'
 import { githubGet } from '@/lib/github-api'
-import { createAppJwt, repoRules, rulesReaderKey, toWorkflowRule, type WorkflowRule } from '@/lib/github-app'
+import { createAppJwt, repoRules, toWorkflowRule, type WorkflowRule } from '@/lib/github-app'
 import { parseRulesFile, rulesFilePath, rulesReaderToken, rulesRepo, toRulesFile, type RulesRepo } from '@/lib/rules-repo'
 import { log } from '@/lib/telemetry'
 import { importGitHubAppKey, kmsKeyName } from '@/lib/vercel-kms'
@@ -66,13 +67,28 @@ async function refuseUnlessRulesRepo(req: Request): Promise<Response | undefined
 
 /** GitHub's ID for the rules repository, which a repository that later takes over its name does not have. */
 async function rulesRepoId(repo: RulesRepo): Promise<string> {
-  const token = await rulesReaderToken(repo, () => rulesReaderKey(repo))
+  const token = await rulesReaderToken(repo)
   return String((await githubGet<{ id: number }>(`/repos/${repo.repository}`, token)).id)
 }
 
 type StoredApp = typeof githubApps.$inferSelect
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+const KMS_READY_TIMEOUT_MS = 15_000
+
+/** An app JWT signed with a key that was just imported. For a moment after the import, KMS may not find it yet. */
+async function firstKmsJwt(appId: string, kmsIssuerId: string): Promise<string> {
+  const deadline = Date.now() + KMS_READY_TIMEOUT_MS
+  for (;;) {
+    try {
+      return await createAppJwt(appId, { kmsIssuerId })
+    } catch (error) {
+      if (!(error instanceof VercelKmsError) || error.status !== 404 || Date.now() >= deadline) throw error
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+    }
+  }
+}
 
 /** Moves an app's key from the database into Vercel KMS. The stored copy goes only once GitHub accepts the KMS key. */
 async function moveAppKeyToKms(app: StoredApp): Promise<{ moved: boolean; error?: string }> {
@@ -91,7 +107,7 @@ async function moveAppKeyToKms(app: StoredApp): Promise<{ moved: boolean; error?
     }
   }
   try {
-    const accepted = await githubGet<{ id: number }>('/app', await createAppJwt(appId, { kmsIssuerId }))
+    const accepted = await githubGet<{ id: number }>('/app', await firstKmsJwt(appId, kmsIssuerId))
     if (String(accepted.id) !== appId) throw new Error(`GitHub answered for app ${accepted.id}`)
   } catch (error) {
     log('error', 'kms key check failed', { appId, error: message(error) })
