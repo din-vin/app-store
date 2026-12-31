@@ -1,4 +1,4 @@
-/** Canonical public URL. */
+/** Canonical public URL; APP_BASE_URL matches the Auth0 SDK's setting. */
 export function configuredBaseUrl(): string | undefined {
   const url =
     process.env.APP_BASE_URL ??

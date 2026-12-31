@@ -276,17 +276,6 @@ console.log(`Created ${issue.html_url}`)
 - **Debugging:** every token endpoint response includes an `x-trace-id` header. Include it when reporting a failed exchange.
 
 
-## GitHub sign-in
-
-People sign in with GitHub through a [Vercel Connect](https://vercel.com/docs/connect) connector, so this project holds no GitHub client secret. Attach the connector to the project and set, in each environment:
-
-| Variable | Value |
-| --- | --- |
-| `GITHUB_LOGIN_CONNECTOR` | The connector's UID, such as `github/my-connector`. |
-| `BETTER_AUTH_SECRET` | At least 32 random characters. It encrypts the session cookie. Create one with `openssl rand -base64 32`. |
-
-The token Connect issues for the signed-in person must be able to read their organization memberships, because only the owner of an account or an active admin of an organization may manage its apps. This is checked with GitHub on every page load. An organization GitHub does not confirm is left out.
-
 ## Keys in Vercel KMS
 
 Attach the `vercel/kms` [Vercel Connect](https://vercel.com/docs/connect) connector to this project with permission to create KMS keys. The service uses that connector directly; no connector environment variable is needed. A new app's private key then goes straight into Vercel KMS as `github-app-<app id>`, usable only by this project in the environment that created it, and is not kept in the database. The service signs with its own deployment identity, so signing needs no token.
