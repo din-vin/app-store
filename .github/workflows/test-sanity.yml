@@ -85,6 +85,9 @@ permissions:
 
 env:
   APP_ID: "6286622"
+  # Production has no test app or test rules, so there the suite only checks that a real app
+  # refuses a workflow without a rule. That still needs token checks, the database and the rules.
+  PROD_APP_ID: "6220512"
   PREVIEW_TOKEN_ENDPOINT: https://github-app-store-preview.vercel.app/api/token
   PREVIEW_AUDIENCE: https://github-app-store-preview.vercel.app
   PROD_TOKEN_ENDPOINT: https://github-app-manager.vercel.app/api/token
@@ -188,7 +191,6 @@ jobs:
           deployment_id=""
           gh_environment=""
           status_sha="${DEP_SHA:-$SHA}"
-          echo "app_id=$APP_ID" >> "$GITHUB_OUTPUT"
 
           vercel_host_ok() {
             local url="$1" host
@@ -310,6 +312,7 @@ jobs:
             deploy_url="${endpoint%/api/token}"
           fi
           {
+            if [ "$target" = production ]; then echo "app_id=$PROD_APP_ID"; else echo "app_id=$APP_ID"; fi
             echo "target=$target"
             echo "token_endpoint=$endpoint"
             echo "audience=$audience"
@@ -321,7 +324,7 @@ jobs:
 
   happy_path:
     needs: resolve
-    if: needs.resolve.outputs.trusted == 'true'
+    if: needs.resolve.outputs.trusted == 'true' && needs.resolve.outputs.target != 'production'
     uses: ./.github/workflows/test-happy-path.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
@@ -330,7 +333,7 @@ jobs:
     secrets: inherit
   restrict_permissions:
     needs: resolve
-    if: needs.resolve.outputs.trusted == 'true'
+    if: needs.resolve.outputs.trusted == 'true' && needs.resolve.outputs.target != 'production'
     uses: ./.github/workflows/test-restrict-permissions.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
@@ -339,7 +342,7 @@ jobs:
     secrets: inherit
   restrict_repo:
     needs: resolve
-    if: needs.resolve.outputs.trusted == 'true'
+    if: needs.resolve.outputs.trusted == 'true' && needs.resolve.outputs.target != 'production'
     uses: ./.github/workflows/test-restrict-repo.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
@@ -348,7 +351,7 @@ jobs:
     secrets: inherit
   sudo_mode:
     needs: resolve
-    if: needs.resolve.outputs.trusted == 'true'
+    if: needs.resolve.outputs.trusted == 'true' && needs.resolve.outputs.target != 'production'
     uses: ./.github/workflows/test-sudo-mode.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
@@ -366,7 +369,7 @@ jobs:
     secrets: inherit
   cross_repo_allow:
     needs: resolve
-    if: needs.resolve.outputs.trusted == 'true'
+    if: needs.resolve.outputs.trusted == 'true' && needs.resolve.outputs.target != 'production'
     uses: ./.github/workflows/test-cross-repo-allow.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
@@ -375,7 +378,7 @@ jobs:
     secrets: inherit
   cleanup_issues:
     needs: [resolve, happy_path, sudo_mode]
-    if: always() && needs.resolve.result == 'success' && needs.resolve.outputs.trusted == 'true'
+    if: always() && needs.resolve.result == 'success' && needs.resolve.outputs.trusted == 'true' && needs.resolve.outputs.target != 'production'
     uses: ./.github/workflows/test-cleanup-issues.yml
     with:
       app-id: ${{ needs.resolve.outputs.app_id }}
@@ -384,7 +387,7 @@ jobs:
     secrets: inherit
   actions_token:
     needs: resolve
-    if: needs.resolve.outputs.trusted == 'true'
+    if: needs.resolve.outputs.trusted == 'true' && needs.resolve.outputs.target != 'production'
     uses: ./.github/workflows/test-actions-token.yml
     with:
       token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
@@ -393,7 +396,7 @@ jobs:
     secrets: inherit
   actions_cli:
     needs: resolve
-    if: needs.resolve.outputs.trusted == 'true'
+    if: needs.resolve.outputs.trusted == 'true' && needs.resolve.outputs.target != 'production'
     uses: ./.github/workflows/test-actions-cli.yml
     with:
       token-endpoint: ${{ needs.resolve.outputs.token_endpoint }}
@@ -422,10 +425,12 @@ jobs:
       - name: Build report (JSON + JUnit + job summary)
         env:
           OIDC_TARGET: ${{ needs.resolve.outputs.target }}
+          OIDC_ONLY: ${{ needs.resolve.outputs.target == 'production' && 'deny_unmatched' || '' }}
         run: node .github/actions/oidc-scenario/oidc-report.mjs test-results/scenarios test-results
       - name: Require every scenario job
         if: always()
         env:
+          TARGET: ${{ needs.resolve.outputs.target }}
           HAPPY_PATH: ${{ needs.happy_path.result }}
           RESTRICT_PERMISSIONS: ${{ needs.restrict_permissions.result }}
           RESTRICT_REPO: ${{ needs.restrict_repo.result }}
@@ -452,6 +457,7 @@ jobs:
             name="${pair%%=*}"
             result="${pair#*=}"
             echo "$name=$result"
+            if [ "$TARGET" = production ] && [ "$name" != deny_unmatched ] && [ "$result" = skipped ]; then continue; fi
             if [ "$result" != success ]; then
               echo "::error::$name concluded $result"
               failed=1
@@ -489,6 +495,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.resolve.outputs.status_sha }}
+          TARGET: ${{ needs.resolve.outputs.target }}
           SUMMARY: ${{ needs.summary.result }}
           HAPPY_PATH: ${{ needs.happy_path.result }}
           RESTRICT_PERMISSIONS: ${{ needs.restrict_permissions.result }}
@@ -503,7 +510,12 @@ jobs:
         run: |
           set -euo pipefail
           gate=success
-          for result in "$SUMMARY" "$HAPPY_PATH" "$RESTRICT_PERMISSIONS" "$RESTRICT_REPO" "$SUDO_MODE" "$DENY_UNMATCHED" "$CROSS_REPO_ALLOW" "$CLEANUP_ISSUES" "$ACTIONS_TOKEN" "$ACTIONS_CLI"; do
+          # The summary job has already checked every test that must run. Production runs only one of them.
+          results=("$SUMMARY" "$DENY_UNMATCHED")
+          if [ "$TARGET" != production ]; then
+            results+=("$HAPPY_PATH" "$RESTRICT_PERMISSIONS" "$RESTRICT_REPO" "$SUDO_MODE" "$CROSS_REPO_ALLOW" "$CLEANUP_ISSUES" "$ACTIONS_TOKEN" "$ACTIONS_CLI")
+          fi
+          for result in "${results[@]}"; do
             if [ "$result" != success ]; then
               gate=failure
             fi

@@ -7,7 +7,8 @@ const outDir = process.argv[3] || 'test-results'
 const catalogPath = process.env.OIDC_CATALOG || 'scenarios/catalog.json'
 fs.mkdirSync(outDir, { recursive: true })
 const catalog = JSON.parse(fs.readFileSync(catalogPath, 'utf8'))
-const expectedIds = (catalog.scenarios || []).map((s) => s.id)
+// OIDC_ONLY names the one scenario that runs against this target. Empty means all of them.
+const expectedIds = (catalog.scenarios || []).map((s) => s.id).filter((id) => !process.env.OIDC_ONLY || id === process.env.OIDC_ONLY)
 if (expectedIds.length === 0) {
   console.error(`catalog ${catalogPath} has no scenarios`)
   process.exit(1)
