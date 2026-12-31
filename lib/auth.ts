@@ -1,6 +1,7 @@
 import { betterAuth, type BetterAuthOptions } from 'better-auth'
 import { genericOAuth } from 'better-auth/plugins/generic-oauth'
 import { connect } from '@vercel/connect/betterauth'
+import { logSignInTokenOptions } from '@/lib/connect-diagnostics'
 
 /** Better Auth's name for the GitHub sign-in. It is part of the callback URL, so keep it stable. */
 export const GITHUB_PROVIDER = 'github'
@@ -22,6 +23,7 @@ function allowedHosts(): string[] {
 }
 
 function createAuth() {
+  const connectProvider = connect({ providerId: GITHUB_PROVIDER, connector: GITHUB_CONNECTOR })
   return betterAuth({
     secret: process.env.SESSION_SECRET,
     baseURL: { allowedHosts: allowedHosts(), protocol: process.env.NODE_ENV === 'development' ? 'auto' : 'https' },
@@ -35,7 +37,12 @@ function createAuth() {
       genericOAuth({
         config: [
           {
-            ...connect({ providerId: GITHUB_PROVIDER, connector: GITHUB_CONNECTOR }),
+            ...connectProvider,
+            // TEMPORARY, preview only: remove with lib/connect-diagnostics.ts before merging.
+            getUserInfo: async (tokens) => {
+              await logSignInTokenOptions(GITHUB_CONNECTOR, tokens)
+              return connectProvider.getUserInfo!(tokens)
+            },
             // Better Auth matches people by email. Only the subject identifies someone here, so use it for both.
             mapProfileToUser: (profile) => {
               const subject = String(profile.id ?? '')
