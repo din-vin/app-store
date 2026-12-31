@@ -10,7 +10,6 @@ const pem = privateKey.export({ type: 'pkcs1', format: 'pem' }).toString()
 const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const now = Math.floor(Date.now() / 1000)
 process.env.VERCEL_OIDC_TOKEN = `${part({ alg: 'none' })}.${part({ owner_id: 'team_1', project_id: 'prj_1', environment: 'production', iat: now, exp: now + 3600 })}.x`
-delete process.env.VERCEL_KMS_CONNECTOR
 
 const realFetch = globalThis.fetch
 afterEach(() => {

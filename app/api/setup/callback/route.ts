@@ -80,7 +80,7 @@ export async function GET(request: NextRequest) {
   }
 
   // GitHub hands the key out once. If KMS refuses it, keep it encrypted here and say so on the app's page,
-  // where it can be moved to KMS later, rather than leave an app nobody has a key for.
+  // rather than leave an app nobody has a key for.
   let kmsIssuerId: string | null = null
   try {
     kmsIssuerId = await importGitHubAppKey(appId, app.pem)

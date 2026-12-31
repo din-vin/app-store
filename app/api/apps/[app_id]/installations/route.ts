@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic'
 /**
  * GET /api/apps/:app_id/installations — flat `{ app_id, installation_id }` rows
  * for that app, when the workflow is allowed to use it. The same set can be
- * passed as `installation_id` to the token exchange. An env pin narrows the rows.
+ * passed as `installation_id` to the token exchange.
  * The workflow rule's `installations` selects the calling account, every
  * installation, or account-login globs.
  */

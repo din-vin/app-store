@@ -9,7 +9,7 @@ A workflow presents the short-lived OIDC token that GitHub Actions gives it. The
 - [Actions](#actions)
 - [API](#api)
 - [Good to know](#good-to-know)
-- [Run your own](#run-your-own)
+- [How it's set up](#how-its-set-up)
 - [Development](#development)
 
 ## Get started
@@ -71,7 +71,6 @@ Inputs:
 | `result-encoding` | no | `json` | `nodejs` only. How `result` is encoded: `json` or `string`. |
 | `token-endpoint` | no | this service | Token exchange endpoint. |
 | `audience` | no | origin of `token-endpoint` | The OIDC token's `aud`. If you set `token-endpoint` to `https://github-app-store.vercel.app/api/token`, set this to `https://github-app-manager.vercel.app`. |
-| `protection-bypass` | no | | Vercel protection bypass secret, for protected preview deployments. Not used by `installations`. |
 
 ### gh CLI
 
@@ -220,7 +219,7 @@ The `access_token` is a normal installation token, so it works against `https://
 
 | Endpoint | Returns |
 | --- | --- |
-| `GET /api/installations` | The installations of every app whose rules allow this workflow. Other apps are left out, and so are apps with their own audience. |
+| `GET /api/installations` | The installations of every app whose rules allow this workflow. Other apps are left out. |
 | `GET /api/apps/<app_id>/installations` | The installations of one app. |
 
 Send the OIDC token as `Authorization: Bearer <token>`. The same rules apply as for a token exchange, and only installations a token can be issued for are listed:
@@ -319,24 +318,9 @@ console.log(`Created ${issue.html_url}`)
 - **Moved apps:** when an app is transferred to another owner, or its owner is renamed, its rules stop applying and need to be set up again.
 - **Traffic:** the service only issues tokens. Workflows call `https://api.github.com` themselves.
 
-## Run your own
+## How it's set up
 
-The service is a Next.js app for Vercel with a Postgres database. The tables are described in [`lib/db/schema.ts`](lib/db/schema.ts); create them before the first start.
-
-### Settings
-
-| Variable | Required | Description |
-| --- | --- | --- |
-| `DATABASE_URL` | yes | Postgres connection string. |
-| `CREDENTIALS_ENCRYPTION_KEY` | yes | At least 32 characters. Encrypts the app secrets kept in the database. |
-| `SESSION_SECRET` | for the website | At least 32 random characters, different in each environment. Encrypts the session cookie. Create one with `openssl rand -base64 32`. |
-| `APP_BASE_URL` | no | Public address of the service. Defaults to the Vercel production address. |
-| `OIDC_AUDIENCE` | no | The `aud` that workflows must request. Defaults to the public address. |
-| `OIDC_ISSUER` | no | Defaults to GitHub Actions, `https://token.actions.githubusercontent.com`. |
-| `RULES_REPO`, `RULES_REF` | no | See [Rules in a repository](#rules-in-a-repository). |
-| `GITHUB_APPS` | no | Apps configured without the website, as JSON. The site's home page shows the format. Each needs its key in `GITHUB_APP_<app id>_PRIVATE_KEY`. An app created on the website takes precedence. |
-
-Attach two [Vercel Connect](https://vercel.com/docs/connect) connectors to the project: `github/app-store` for sign-in and the rules repository, and `vercel/kms` for app keys. The names are fixed in the code.
+The service is a Next.js app on Vercel with a Postgres database. Two [Vercel Connect](https://vercel.com/docs/connect) connectors are attached to the project: `github/app-store` for sign-in and the rules repository, and `vercel/kms` for app keys.
 
 ### GitHub sign-in
 
@@ -348,20 +332,13 @@ Only the owner of an account or an active admin of an organization may manage it
 
 ### Keys in Vercel KMS
 
-Attach the `vercel/kms` [Vercel Connect](https://vercel.com/docs/connect) connector to this project with permission to create KMS keys. The service uses that connector directly; no connector environment variable is needed. A new app's private key then goes straight into Vercel KMS as `github-app-<app id>`, usable only by this project in the environment that created it, and is not kept in the database. The service signs with its own deployment identity, so signing needs no token.
+A new app's private key goes straight into Vercel KMS as `github-app-<app id>`. Only this project can use it, in the environment that created it. The service signs with its own deployment identity, so signing needs no token.
 
-If KMS refuses a new key, the key is kept encrypted in the database, because GitHub hands it out only once. The app's page shows where its key is, and [the migration](#moving-existing-rules-and-keys) moves it. The stored copy is removed only after GitHub accepts a signature made in KMS. A version of this service without KMS support cannot sign for an app whose key was moved.
+If KMS refuses a new key, the key is kept encrypted in the database, because GitHub hands it out only once. The app's page shows where its key is.
 
 ### Rules in a repository
 
-By default the workflow rules are edited on each app's page and stored in the database. To keep them as files, where access changes through commits and pull requests, set:
-
-| Variable | Value |
-| --- | --- |
-| `RULES_REPO` | `owner/repo` that holds the rules. |
-| `RULES_REF` | Optional branch. Defaults to `main`. |
-
-The repository is read through the `github/app-store` [Vercel Connect](https://vercel.com/docs/connect) connector. Attach it to this project and install its GitHub App on that repository only, with `contents: read`. Each token is limited to reading that repository.
+Rules can be kept as files in a repository, so that access changes through commits and pull requests. The service reads the `main` branch through the `github/app-store` connector, whose GitHub App is installed on that repository only, with a token that can do nothing but read it.
 
 `apps/<app id>.yaml` holds all the rules of one app:
 
@@ -383,16 +360,6 @@ workflows:
 - If the repository can't be read, or a file is invalid or names another owner than the app has now, requests are denied. They never fall back to the database rules.
 - A change applies within about a minute.
 - **Anyone who can push to that branch decides who gets tokens.** Protect it.
-- The app's page shows its current rules as a file, ready to commit.
-
-#### Moving existing rules and keys
-
-A workflow on the `RULES_REF` branch of the rules repository, started by hand, can move what is still in the database through `/api/migrate`. Nothing else moves rules or keys. It authenticates with its OIDC token as a Bearer token, like the installation endpoints. `owners` names the accounts whose apps are included.
-
-| Endpoint | What it does |
-| --- | --- |
-| `GET /api/migrate?owners=acme` | Returns a rules file for each app that has database rules and no file yet, and says where each app's key is. Rules without repository IDs grant nothing and can't be written to a file, so they are listed under `skipped`. If such a rule also denies a workflow that another rule would allow, the app fails instead, until you complete or delete the rule. |
-| `POST /api/migrate?owners=acme` | Moves each app's key into Vercel KMS. An app that fails keeps its stored key. Safe to run again. If a run was cut off between the import and the check, delete that app's `github-app-<id>` key in KMS first, but only while the app's page still says its key is in the database. |
 
 ## Development
 
@@ -402,7 +369,7 @@ pnpm dev
 pnpm test
 ```
 
-The endpoint tests are skipped unless `TEST_DATABASE_URL` points to a scratch Postgres database that has the tables. **Their rows are deleted.**
+The endpoint tests need a scratch Postgres database and are skipped without one. See the top of [`test/token-route.test.ts`](test/token-route.test.ts).
 
 ### Tests in CI
 
@@ -414,7 +381,7 @@ The endpoint tests are skipped unless `TEST_DATABASE_URL` points to a scratch Po
 | `gh-app-tests/restricted-repo` | Access denied and allowed across repositories |
 | `gh-app-tests/public-repo` | Comparison with a public repository |
 
-It waits for the GitHub deployment that Vercel creates, tests its address, and writes the result back to that deployment and to the `Sanity` commit status, which Vercel uses as a deployment check. Pull requests from forks are skipped. Protected previews need the `VERCEL_AUTOMATION_BYPASS_SECRET` secret.
+It waits for the GitHub deployment that Vercel creates, tests its address, and writes the result back to that deployment and to the `Sanity` commit status, which Vercel uses as a deployment check. Pull requests from forks are skipped.
 
 ### Release
 

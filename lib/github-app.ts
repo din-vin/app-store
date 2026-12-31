@@ -7,16 +7,10 @@ import { storedAppKey, type AppKey } from '@/lib/app-key'
 import { loadRepoRules, rulesRepo } from '@/lib/rules-repo'
 import { signJwtWithKms } from '@/lib/vercel-kms'
 
-export const DEFAULT_GITHUB_OIDC_ISSUER = 'https://token.actions.githubusercontent.com'
+export const GITHUB_OIDC_ISSUER = 'https://token.actions.githubusercontent.com'
 const GITHUB_API_ORIGIN = 'https://api.github.com'
 
 export type ProxyEnv = {
-  /** JSON map of GitHub App ID -> AppConfig. */
-  GITHUB_APPS?: string
-  /** Allowed OIDC issuer. Defaults to GitHub Actions' public issuer. */
-  OIDC_ISSUER?: string
-  /** Required audience (`aud`) the workflow must request. */
-  OIDC_AUDIENCE?: string
   [key: string]: string | undefined
 }
 
@@ -51,10 +45,6 @@ export type AppConfig = {
   appId: string
   /** Exact refs are checked first, then patterns in config order. Unmatched workflows are denied. */
   workflows: WorkflowRule[]
-  /** Overrides the global OIDC_AUDIENCE for this app. */
-  audience?: string
-  /** Fixed installation to use. */
-  installationId?: number
   /** Resolve installation by account (user/org) login. */
   installationOwner?: string
 }
@@ -78,7 +68,7 @@ export class GithubApiError extends Error {
 }
 
 // ---------------------------------------------------------------------------
-// Configuration validation (setup UI and GITHUB_APPS env)
+// Configuration validation (setup UI and rules files)
 // ---------------------------------------------------------------------------
 
 export const WORKFLOW_REF_SHAPE = /^[^/@\s]+\/[^/@\s]+\/.+@.+$/
@@ -194,65 +184,8 @@ export function asWorkflowRules(value: unknown, field: string, { allowEmpty = fa
   })
 }
 
-let cachedEnvApps: { raw: string; apps: Map<string, AppConfig> } | undefined
-
-export function loadApps(env: ProxyEnv): Map<string, AppConfig> {
-  const raw = env.GITHUB_APPS
-  if (!raw) throw new ConfigError('GITHUB_APPS is not configured')
-  if (cachedEnvApps?.raw === raw) return cachedEnvApps.apps
-
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    throw new ConfigError('GITHUB_APPS is not valid JSON')
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new ConfigError('GITHUB_APPS must be an object keyed by app ID')
-  }
-
-  const apps = new Map<string, AppConfig>()
-  for (const [appId, value] of Object.entries(parsed as Record<string, unknown>)) {
-    if (!/^\d+$/.test(appId)) throw new ConfigError(`App ID "${appId}" must be numeric`)
-    if (!value || typeof value !== 'object') throw new ConfigError(`App ${appId} config must be an object`)
-    const v = value as Record<string, unknown>
-
-    const config: AppConfig = {
-      appId,
-      workflows: asWorkflowRules(v.workflows, `GITHUB_APPS.${appId}.workflows`),
-    }
-    if (v.audience !== undefined) {
-      if (typeof v.audience !== 'string' || !v.audience) throw new ConfigError(`App ${appId} audience must be a string`)
-      config.audience = v.audience
-    }
-    if (v.installationId !== undefined) {
-      if (!Number.isSafeInteger(v.installationId) || (v.installationId as number) <= 0) {
-        throw new ConfigError(`App ${appId} installationId must be a positive integer`)
-      }
-      config.installationId = v.installationId as number
-    }
-    if (v.installationOwner !== undefined) {
-      if (typeof v.installationOwner !== 'string' || !/^[A-Za-z0-9-]+$/.test(v.installationOwner)) {
-        throw new ConfigError(`App ${appId} installationOwner must be a GitHub login`)
-      }
-      config.installationOwner = v.installationOwner
-    }
-    apps.set(appId, config)
-  }
-
-  cachedEnvApps = { raw, apps }
-  return apps
-}
-
-function getPrivateKey(env: ProxyEnv, appId: string): string {
-  const key = env[`GITHUB_APP_${appId}_PRIVATE_KEY`]
-  if (!key) throw new ConfigError(`GITHUB_APP_${appId}_PRIVATE_KEY is not configured`)
-  // Allow keys stored on a single line with literal "\n" separators.
-  return key.includes('\\n') ? key.replace(/\\n/g, '\n') : key
-}
-
 // ---------------------------------------------------------------------------
-// App lookup: setup UI (database) apps take precedence over GITHUB_APPS env apps
+// App lookup
 // ---------------------------------------------------------------------------
 
 export type ResolvedApp = { config: AppConfig; key: AppKey }
@@ -293,10 +226,6 @@ export async function resolveApp(appId: string, env: ProxyEnv): Promise<Resolved
     }
   }
 
-  if (env.GITHUB_APPS) {
-    const config = loadApps(env).get(appId)
-    if (config) return { config, key: { pem: getPrivateKey(env, appId) } }
-  }
   return undefined
 }
 
@@ -337,11 +266,6 @@ export async function loadAllApps(env: ProxyEnv): Promise<LazyResolvedApp[]> {
       config: { appId: app.appId, workflows: workflows[index] },
       loadKey: () => storedAppKey(app),
     })
-  }
-  if (env.GITHUB_APPS) {
-    for (const [appId, config] of loadApps(env)) {
-      if (!apps.has(appId)) apps.set(appId, { config, loadKey: () => ({ pem: getPrivateKey(env, appId) }) })
-    }
   }
   return [...apps.values()].sort((a, b) => Number(a.config.appId) - Number(b.config.appId))
 }
@@ -417,8 +341,6 @@ async function accountInstallationId(appJwt: string, login: string): Promise<num
 const installationIdCache = new Map<string, { id: number; expiresAt: number }>()
 
 async function resolveInstallationId(app: AppConfig, appJwt: string, callerRepository: string): Promise<number> {
-  if (app.installationId) return app.installationId
-
   const lookupPath = app.installationOwner
     ? `/account/${encodeURIComponent(app.installationOwner)}/installation`
     : `/repos/${callerRepository.split('/').map(encodeURIComponent).join('/')}/installation`
@@ -531,7 +453,6 @@ function isInstallationAllowed(
   callerRepository: string,
   filter: InstallationFilter,
 ): boolean {
-  if (app.installationId && installation.id !== app.installationId) return false
   if (
     app.installationOwner &&
     installation.account?.login.toLowerCase() !== app.installationOwner.toLowerCase()
@@ -614,7 +535,7 @@ export async function getInstallationAccessToken(
   const repositories = grant.repositories === '*' ? undefined : [...grant.repositories].sort()
   const cacheKeyBase = [
     app.appId,
-    requestedInstallationId ?? app.installationId ?? app.installationOwner ?? callerRepository,
+    requestedInstallationId ?? app.installationOwner ?? callerRepository,
     repositories?.join(',') ?? '*',
     permissionsKey(grant.permissions),
   ].join(':')

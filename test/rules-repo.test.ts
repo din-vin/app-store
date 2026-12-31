@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { ConfigError, type WorkflowRule } from '@/lib/github-app'
-import { loadRepoRules, parseRulesFile, rulesRepo, toRulesFile } from '@/lib/rules-repo'
+import { loadRepoRules, parseRulesFile, rulesRepo } from '@/lib/rules-repo'
 
 const REF = 'acme/tools/.github/workflows/visibility.yml@refs/heads/main'
 const FILE = `
@@ -75,14 +75,6 @@ test('unsafe or mistyped files are refused', () => {
   for (const [text, message] of bad) {
     assert.throws(() => parseRulesFile(text, '7', 'acme'), (error: Error) => error instanceof ConfigError && message.test(error.message))
   }
-})
-
-test('exported rules read back unchanged', () => {
-  const rules: WorkflowRule[] = [
-    ...parseRulesFile(FILE, '7', 'acme'),
-    { jobWorkflowRef: `${REF}-2`, repositoryIds: ['1'], callers: 'owner', installations: 'own', repositories: ['a'], permissions: '*' },
-  ]
-  assert.deepEqual(parseRulesFile(toRulesFile({ name: 'App', ownerLogin: 'acme' }, rules), '7', 'acme'), rules)
 })
 
 test('rules load from the repository, and only an app without a file gets none', async () => {

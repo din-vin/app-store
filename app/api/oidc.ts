@@ -4,8 +4,7 @@ import { configuredBaseUrl } from '@/lib/base-url'
 import { currentTraceId, log, setSpanAttributes, withSpan } from '@/lib/telemetry'
 import {
   ConfigError,
-  DEFAULT_GITHUB_OIDC_ISSUER,
-  loadApps,
+  GITHUB_OIDC_ISSUER,
   resolveApp,
   type AppConfig,
   type CallerFilter,
@@ -90,18 +89,13 @@ export function bearerToken(req: Request): string | undefined {
 export const normalizeAudience = (value: string) => value.replace(/\/+$/, '')
 
 /**
- * This service's audience: OIDC_AUDIENCE, else the configured service URL. Never derived from request
- * headers, which a caller controls and could set to the audience of a token minted for another service.
+ * This service's audience: its configured URL. Never derived from request headers, which a caller
+ * controls and could set to the audience of a token minted for another service.
  */
-export function serviceAudience(_req: Request, env: ProxyEnv): string {
-  const audience = env.OIDC_AUDIENCE ?? configuredBaseUrl()
-  if (!audience) throw new ConfigError('OIDC audience is not configured')
+export function serviceAudience(): string {
+  const audience = configuredBaseUrl()
+  if (!audience) throw new ConfigError('The service URL is not configured')
   return audience
-}
-
-/** The `aud` the caller's OIDC token must carry for `appId`: the app's own audience, else the service audience. */
-export function appAudience(req: Request, env: ProxyEnv, appId: string): string {
-  return (env.GITHUB_APPS ? loadApps(env).get(appId)?.audience : undefined) ?? serviceAudience(req, env)
 }
 
 // ---------------------------------------------------------------------------
@@ -132,7 +126,7 @@ export async function verifyGithubOidcToken(
   env: ProxyEnv,
   audience: string,
 ): Promise<GithubOidcClaims | undefined> {
-  const issuer = (env.OIDC_ISSUER || DEFAULT_GITHUB_OIDC_ISSUER).replace(/\/+$/, '')
+  const issuer = GITHUB_OIDC_ISSUER
   const keys = await getJwks(issuer)
   const claims = await verifyWithJwks(token, {
     keys,
@@ -212,7 +206,7 @@ export async function authorizeCaller(
   oidcToken: string,
   invalidTokenStatus: 400 | 401,
 ): Promise<AuthorizedCaller> {
-  const claims = await verifyGithubOidcToken(oidcToken, env, appAudience(req, env, appId))
+  const claims = await verifyGithubOidcToken(oidcToken, env, serviceAudience())
   if (!claims) {
     return {
       ok: false,

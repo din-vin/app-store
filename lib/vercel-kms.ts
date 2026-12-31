@@ -10,7 +10,7 @@ const VERCEL_API = 'https://api.vercel.com'
 const KMS_CONNECTOR = 'vercel/kms'
 
 /** The name of an app's key in Vercel KMS. */
-export const kmsKeyName = (appId: string) => `github-app-${appId}`
+const kmsKeyName = (appId: string) => `github-app-${appId}`
 
 /** The team, project and environment this deployment runs as, from its own identity token. */
 function deploymentIdentity(oidcToken: string): { teamId: string; projectId: string; environment: string } {

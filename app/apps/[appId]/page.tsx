@@ -8,8 +8,8 @@ import { PermissionBadges } from '@/components/permission-badges'
 import { RuleForm } from '@/components/rule-form'
 import { WorkflowSuggestions } from '@/components/workflow-suggestions'
 import { Button } from '@/components/ui/button'
-import { ConfigError, repoRules, toWorkflowRule } from '@/lib/github-app'
-import { rulesFilePath, rulesFileUrl, rulesRepo, toRulesFile } from '@/lib/rules-repo'
+import { ConfigError, repoRules } from '@/lib/github-app'
+import { rulesFilePath, rulesFileUrl, rulesRepo } from '@/lib/rules-repo'
 import { deleteRule, saveRule } from './actions'
 
 export default async function AppConfigPage({
@@ -176,19 +176,6 @@ export default async function AppConfigPage({
           </ul>
         )}
       </section>
-
-      {repo && !inRepo && (
-        <details className="flex flex-col gap-3 text-sm">
-          <summary className="cursor-pointer font-medium">Move these rules to {repo.repository}</summary>
-          <p className="py-2 text-muted-foreground">
-            Commit this as <span className="font-mono">{rulesFilePath(appId)}</span>. From then on the file replaces the
-            rules on this page.
-          </p>
-          <pre className="overflow-x-auto rounded-lg border border-border p-3 font-mono text-xs">
-            {toRulesFile(app, storedRules.map(toWorkflowRule))}
-          </pre>
-        </details>
-      )}
 
       {!inRepo && (
         <>
