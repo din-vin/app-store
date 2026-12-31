@@ -280,6 +280,8 @@ console.log(`Created ${issue.html_url}`)
 
 People sign in with GitHub through the `github/app-store` [Vercel Connect](https://vercel.com/docs/connect) connector, so this project holds no GitHub client secret. Attach the connector to this project and set `SESSION_SECRET` in each environment to at least 32 random characters. It encrypts the session cookie. Create one with `openssl rand -base64 32`.
 
+The first sign-in can ask twice: once to sign in, and once to let the service read the person's organizations. Vercel Connect keeps the second approval, so later sign-ins skip it. A GitHub token is only used if it belongs to the account that signed in.
+
 Only the owner of an account or an active admin of an organization may manage its apps. This is checked with GitHub on every page load. An organization that GitHub does not confirm is left out.
 
 ## Keys in Vercel KMS

@@ -8,7 +8,7 @@ export function GithubSignIn() {
   return (
     <div className="flex flex-col gap-3">
       <a
-        href="/auth/login?returnTo=/apps"
+        href="/api/auth/login"
         className={cn(buttonVariants(), 'w-full')}
         {...(embeddedPreview ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
       >

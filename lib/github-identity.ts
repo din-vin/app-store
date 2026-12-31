@@ -2,8 +2,16 @@ import { cache } from 'react'
 import { headers } from 'next/headers'
 import { notFound, redirect } from 'next/navigation'
 import { eq } from 'drizzle-orm'
-import { getAuth, isSignInConfigured } from '@/lib/auth'
-import { forgetGithubUserToken, getGithubUserToken } from '@/lib/github-user-token'
+import {
+  ConnectError,
+  deleteTokenCacheEntry,
+  getToken,
+  NoValidTokenError,
+  revokeToken,
+  UserAuthorizationRequiredError,
+  type ConnectTokenParams,
+} from '@vercel/connect'
+import { getAuth, GITHUB_CONNECTOR, isSignInConfigured } from '@/lib/auth'
 import { db, ensureSchema } from '@/lib/db'
 import { githubApps } from '@/lib/db/schema'
 import { githubGet } from '@/lib/github-api'
@@ -26,6 +34,51 @@ export const getSession = cache(async () => {
 
 /** Same form as the IDs already stored in the database. */
 export const userIdOf = (githubUserId: number | string) => `github|${githubUserId}`
+
+/** `*` because a person's token is not tied to one account's installation. */
+export const githubTokenParams = (subject: string) =>
+  ({ subject: { type: 'user', id: subject }, installationId: '*' }) satisfies ConnectTokenParams
+
+type GithubUser = { id: number; login: string; avatar_url: string }
+
+/**
+ * The signed-in person's GitHub token and account, or `undefined` when they have to approve access (again).
+ *
+ * `subject` is the GitHub user ID that sign-in returned. The approval link can be opened by someone else, whose
+ * token is then stored for this subject, so a token of any other GitHub account is refused and revoked.
+ */
+export async function getGithubUser(subject: string): Promise<{ token: string; user: GithubUser } | undefined> {
+  const params = githubTokenParams(subject)
+  let token: string
+  try {
+    token = await getToken(GITHUB_CONNECTOR, params).catch((error) => {
+      // The SDK remembers this answer for some seconds, and the person may have approved since.
+      if (error instanceof UserAuthorizationRequiredError) return getToken(GITHUB_CONNECTOR, params, { forceRefresh: true })
+      throw error
+    })
+  } catch (error) {
+    if (!(error instanceof ConnectError)) throw error
+    console.info('[auth] Vercel Connect gave no GitHub token', { code: error.code, status: error.status })
+    if (error instanceof UserAuthorizationRequiredError || error instanceof NoValidTokenError) return undefined
+    throw error
+  }
+
+  let user: GithubUser
+  try {
+    user = await githubGet<GithubUser>('/user', token)
+  } catch (error) {
+    if (!(error instanceof Error && /\b401\b/.test(error.message))) throw error
+    deleteTokenCacheEntry(GITHUB_CONNECTOR, params)
+    return undefined
+  }
+  if (String(user.id) !== subject) {
+    console.error('[auth] refused a GitHub token of another account than the signed-in one')
+    deleteTokenCacheEntry(GITHUB_CONNECTOR, params)
+    await revokeToken(GITHUB_CONNECTOR, params).catch((error) => console.error('[auth] unable to revoke it', error))
+    return undefined
+  }
+  return { token, user }
+}
 
 export type GithubIdentity = {
   userId: string
@@ -194,27 +247,15 @@ async function confirmStoredOrgAdmins(token: string, already: Set<string>): Prom
 export const getGithubIdentity = cache(async (): Promise<GithubIdentity> => {
   const session = await getSession()
   if (!session) redirect('/sign-in')
-  const subject = session.user.connectSubject
 
-  let accessToken: string | undefined
+  let github: Awaited<ReturnType<typeof getGithubUser>>
   try {
-    accessToken = await getGithubUserToken(subject)
+    github = await getGithubUser(session.user.connectSubject)
   } catch (error) {
     console.error('[setup] unable to load GitHub access token', error)
-    redirect('/sign-in?error=github')
   }
-  if (!accessToken) redirect('/sign-in?error=github')
-
-  let me: { id: number; login: string; avatar_url: string }
-  try {
-    me = await githubGet<{ id: number; login: string; avatar_url: string }>('/user', accessToken)
-  } catch (error) {
-    if (error instanceof Error && /\b401\b/.test(error.message)) {
-      forgetGithubUserToken(subject)
-      redirect('/sign-in?error=github')
-    }
-    throw error
-  }
+  if (!github) redirect('/sign-in?error=github')
+  const { token: accessToken, user: me } = github
   const userId = userIdOf(me.id)
   const orgs = await loadAdminOrgs(accessToken)
   const known = new Set(orgs.adminOrgs.map((org) => org.toLowerCase()))
