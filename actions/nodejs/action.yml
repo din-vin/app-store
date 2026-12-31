@@ -11,7 +11,7 @@ inputs:
     description: The GitHub App ID.
     required: true
   installation-id:
-    description: Installation to issue the token for. Defaults to the app's configured installation, else the installation on this repository.
+    description: Installation to issue the token for. Defaults to the installation on this repository.
     required: false
     default: ''
   run:

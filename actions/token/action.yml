@@ -11,7 +11,7 @@ inputs:
     description: The GitHub App ID.
     required: true
   installation-id:
-    description: Installation to issue the token for. Defaults to the app's configured installation, else the installation on this repository. Use the `installations` action to list them.
+    description: Installation to issue the token for. Defaults to the installation on this repository. Use the `installations` action to list them.
     required: false
     default: ''
   token-endpoint:
@@ -19,7 +19,7 @@ inputs:
     required: false
     default: https://github-app-manager.vercel.app/api/token
   audience:
-    description: '`aud` of the OIDC subject token, also sent as the exchange `audience`. Defaults to the token endpoint origin; set it only if the app has its own audience configured.'
+    description: '`aud` of the OIDC subject token, also sent as the exchange `audience`. Defaults to the token endpoint origin.'
     required: false
     default: ''
   permissions:
