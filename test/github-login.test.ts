@@ -22,7 +22,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     return Response.json({ id: Number(token.replace('Bearer token-of-', '')), login: 'someone', avatar_url: '' })
   }
   const { host, pathname } = new URL(url)
-  if (host.endsWith('vercel.com') && pathname.startsWith('/v1/connect/')) {
+  if (host === 'api.vercel.com' && pathname.startsWith('/v1/connect/')) {
     const body = JSON.parse(String(init?.body))
     calls.push({ method: init?.method ?? 'GET', path: decodeURIComponent(pathname), body })
     if (pathname.startsWith('/v1/connect/authorize/')) return Response.json({ url: 'https://connect.vercel.com/approve' })
