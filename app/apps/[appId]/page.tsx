@@ -10,8 +10,7 @@ import { WorkflowSuggestions } from '@/components/workflow-suggestions'
 import { Button } from '@/components/ui/button'
 import { ConfigError, repoRules, toWorkflowRule } from '@/lib/github-app'
 import { rulesFilePath, rulesFileUrl, rulesRepo, toRulesFile } from '@/lib/rules-repo'
-import { MoveKeyForm } from '@/components/move-key-form'
-import { deleteRule, moveKeyToKms, saveRule } from './actions'
+import { deleteRule, saveRule } from './actions'
 
 export default async function AppConfigPage({
   params,
@@ -96,7 +95,6 @@ export default async function AppConfigPage({
         <p className="text-sm text-muted-foreground">
           Private key: {app.kmsIssuerId ? 'in Vercel KMS' : 'encrypted in the database'}
         </p>
-        {!app.kmsIssuerId && <MoveKeyForm action={moveKeyToKms.bind(null, appId)} />}
       </header>
 
       <section className="flex flex-col gap-3" aria-labelledby="rules-heading">

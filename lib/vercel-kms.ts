@@ -12,20 +12,23 @@ const KMS_CONNECTOR = 'vercel/kms'
 /** The name of an app's key in Vercel KMS. */
 export const kmsKeyName = (appId: string) => `github-app-${appId}`
 
-/** The team and project this deployment runs as, from its own identity token. */
-function deploymentIdentity(oidcToken: string): { teamId: string; projectId: string } {
+/** The team, project and environment this deployment runs as, from its own identity token. */
+function deploymentIdentity(oidcToken: string): { teamId: string; projectId: string; environment: string } {
   const claims = JSON.parse(Buffer.from(oidcToken.split('.')[1] ?? '', 'base64url').toString('utf8')) as {
     owner_id?: string
     project_id?: string
+    environment?: string
   }
-  if (!claims.owner_id || !claims.project_id) throw new KmsError('The Vercel identity token names no team or project')
-  return { teamId: claims.owner_id, projectId: claims.project_id }
+  if (!claims.owner_id || !claims.project_id || !claims.environment) {
+    throw new KmsError('The Vercel identity token names no team, project or environment')
+  }
+  return { teamId: claims.owner_id, projectId: claims.project_id, environment: claims.environment }
 }
 
-/** Imports a GitHub App key into Vercel KMS, usable only by this project. Returns the KMS issuer ID. */
+/** Imports a GitHub App key into Vercel KMS, usable only by this project in this environment. Returns the KMS issuer ID. */
 export async function importGitHubAppKey(appId: string, pem: string): Promise<string> {
   const [token, oidcToken] = await Promise.all([getToken(KMS_CONNECTOR, { subject: { type: 'app' } }), getVercelOidcToken()])
-  const { teamId, projectId } = deploymentIdentity(oidcToken)
+  const { teamId, projectId, environment } = deploymentIdentity(oidcToken)
   const res = await fetch(`${VERCEL_API}/v1/kms/issuers?teamId=${encodeURIComponent(teamId)}`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
@@ -33,7 +36,7 @@ export async function importGitHubAppKey(appId: string, pem: string): Promise<st
       name: kmsKeyName(appId),
       algorithm: 'RS256',
       importKey: pem,
-      policy: { kind: 'project-grant', teamId, projectId, environments: ['production', 'preview'] },
+      policy: { kind: 'project-grant', teamId, projectId, environments: [environment] },
     }),
     signal: AbortSignal.timeout(15_000),
   })

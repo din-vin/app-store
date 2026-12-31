@@ -28,6 +28,7 @@ export type GithubOidcClaims = {
   job_workflow_ref?: string
   environment?: string
   run_id?: string
+  event_name?: string
   actor?: string
   exp: number
   iat: number

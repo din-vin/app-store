@@ -14,21 +14,27 @@ const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('bas
 const sign = (key: KeyPairKeyObjectResult, data: string | Buffer) => createSign('RSA-SHA256').update(data).sign(key.privateKey)
 const now = Math.floor(Date.now() / 1000)
 
-const signingInput = `${part({ alg: 'RS256', typ: 'JWT', kid: 'k' })}.${part({
-  iss: 'https://idp.test',
-  aud: 'https://svc.test',
-  iat: now,
-  exp: now + 600,
-  repository: 'partner/caller',
-  repository_owner: 'partner',
-  repository_id: '42',
-  job_workflow_ref: REF,
-})}`
-const oidcToken = `${signingInput}.${sign(idp, signingInput).toString('base64url')}`
+function oidcTokenFor(claims: Record<string, string> = {}): string {
+  const input = `${part({ alg: 'RS256', typ: 'JWT', kid: 'k' })}.${part({
+    iss: 'https://idp.test',
+    aud: 'https://svc.test',
+    iat: now,
+    exp: now + 600,
+    repository: 'partner/caller',
+    repository_owner: 'partner',
+    repository_id: '42',
+    job_workflow_ref: REF,
+    ...claims,
+  })}`
+  return `${input}.${sign(idp, input).toString('base64url')}`
+}
+const oidcToken = oidcTokenFor()
 
 let files: Record<string, string> = {}
 let appOwner = 'acme'
 let requested: unknown
+let kmsStatus = 200
+const imported: string[] = []
 
 async function fakeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   const request = new Request(input, init)
@@ -42,7 +48,18 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
     return Response.json({ signature, keyId: 'k', algorithm: 'RS256', fingerprint: 'f' })
   }
   if (pathname === '/app') {
-    return Response.json({ owner: { login: appOwner, type: 'User' }, permissions: { metadata: 'read' } })
+    const jwt = request.headers.get('authorization')!.split(' ')[1]
+    const id = Number(JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString()).iss)
+    return Response.json({ id, owner: { login: appOwner, type: 'User' }, permissions: { metadata: 'read' } })
+  }
+  if (pathname === '/repos/acme/rules') return Response.json({ id: 77 })
+  if (pathname.startsWith('/v1/connect/token/')) {
+    const connector = { id: 'c', uid: 'vercel/kms', type: 'vercel' }
+    return Response.json({ token: 'connector-token', expiresAt: Date.now() + 3_600_000, connector })
+  }
+  if (pathname === '/v1/kms/issuers') {
+    imported.push((await request.json()).name)
+    return Response.json({ id: 'iss_new' }, { status: kmsStatus })
   }
   if (pathname.endsWith('/installation')) return Response.json({ id: 1 })
   const installation = { id: 5, account: { login: 'acme', type: 'User' }, repository_selection: 'all', permissions: {} }
@@ -110,7 +127,7 @@ before(async () => {
     CREDENTIALS_ENCRYPTION_KEY: 'test'.repeat(10),
     OIDC_AUDIENCE: 'https://svc.test',
     OIDC_ISSUER: 'https://idp.test',
-    VERCEL_OIDC_TOKEN: `${part({ alg: 'none' })}.${part({ owner_id: 't', project_id: 'p', iat: now, exp: now + 3600 })}.x`,
+    VERCEL_OIDC_TOKEN: `${part({ alg: 'none' })}.${part({ owner_id: 't', project_id: 'p', environment: 'production', iat: now, exp: now + 3600 })}.x`,
     RULES_REPO: 'acme/rules',
     RULES_APP_ID: '9',
   })
@@ -170,5 +187,101 @@ test('rules files decide, and never fall back when they are wrong', options, asy
     commit({ '7.yaml': rules('42') })
     appOwner = 'buyer'
     assert.equal(await exchange(), 500)
+  })
+})
+
+const FROM_RULES_REPO = {
+  repository: 'acme/rules',
+  repository_id: '77',
+  job_workflow_ref: 'acme/rules/.github/workflows/migrate.yml@refs/heads/main',
+  event_name: 'workflow_dispatch',
+  ref: 'refs/heads/main',
+}
+
+test('only a hand-started workflow on the rules repository may move rules and keys', options, async (t) => {
+  const { GET, POST } = await import('@/app/api/migrate/route')
+  const { db } = await import('@/lib/db')
+  const { eq } = await import('drizzle-orm')
+  const { githubApps, workflowRules } = await import('@/lib/db/schema')
+  const call = async (handler: typeof GET, claims: Record<string, string>, query = 'owners=acme') => {
+    const res = await handler(
+      new Request(`https://svc.test/api/migrate?${query}`, { headers: { authorization: `Bearer ${oidcTokenFor(claims)}` } }),
+    )
+    return { status: res.status, body: await res.json() }
+  }
+
+  appOwner = 'acme'
+  commit({ 'README.md': 'x' })
+  await db.delete(workflowRules)
+  await db.update(githubApps).set({ ownerLogin: 'acme' })
+  const [template] = await db.select().from(githubApps)
+  await db.insert(githubApps).values({ ...template, appId: '11', ownerLogin: 'someone-else', privateKeyEnc: 'v1.a.b.c', kmsIssuerId: null })
+  const rule = { appId: '7', repositories: ['*'], permissions: {}, allPermissions: true, installations: '*' as const, createdBy: 'u' }
+  await db.insert(workflowRules).values([
+    { ...rule, jobWorkflowRef: REF, repositoryIds: ['42'], callers: ['partner/caller'] },
+    { ...rule, jobWorkflowRef: `${REF}-old`, repositoryIds: [] },
+    { ...rule, appId: '11', jobWorkflowRef: REF, repositoryIds: ['1'] },
+  ])
+
+  await t.test('others are refused', async () => {
+    const others: Record<string, string>[] = [
+      {},
+      { ...FROM_RULES_REPO, repository_id: '78' },
+      { ...FROM_RULES_REPO, repository: 'partner/caller' },
+      { ...FROM_RULES_REPO, event_name: 'pull_request_target' },
+      { ...FROM_RULES_REPO, job_workflow_ref: 'acme/rules/.github/workflows/migrate.yml@refs/heads/other' },
+      { ...FROM_RULES_REPO, job_workflow_ref: REF },
+      { ...FROM_RULES_REPO, ref: 'refs/heads/other' },
+      { ...FROM_RULES_REPO, job_workflow_ref: 'acme/rules/.github/workflows/migrate.yml@refs/heads/x@refs/heads/main' },
+    ]
+    for (const claims of others) {
+      assert.equal((await call(GET, claims)).status, 403, JSON.stringify(claims))
+      assert.equal((await call(POST, claims)).status, 403, JSON.stringify(claims))
+    }
+    assert.equal((await call(GET, FROM_RULES_REPO, '')).status, 400)
+    assert.deepEqual(imported, [])
+  })
+
+  await t.test('exported files keep access as it was, and leave other owners out', async () => {
+    // A rule without repository IDs denies what the wildcard after it would allow. A file cannot say that.
+    const wildcard = REF.replace(/[^/]+@/, '*@')
+    await db.insert(workflowRules).values({ ...rule, jobWorkflowRef: wildcard, repositoryIds: ['42'] })
+    await db.update(workflowRules).set({ repositoryIds: [] }).where(eq(workflowRules.jobWorkflowRef, REF))
+    const hidden = (await call(GET, FROM_RULES_REPO)).body[0]
+    assert.equal(hidden.status, 'failed')
+    assert.ok(hidden.reason.includes(REF))
+    await db.delete(workflowRules).where(eq(workflowRules.jobWorkflowRef, wildcard))
+    await db.update(workflowRules).set({ repositoryIds: ['42'] }).where(eq(workflowRules.jobWorkflowRef, REF))
+
+    const { body } = await call(GET, FROM_RULES_REPO)
+    assert.deepEqual(body.map((app: any) => [app.app_id, app.status, app.key]), [['7', 'exported', 'kms'], ['9', 'no_rules', 'database']])
+    assert.equal(body[0].path, 'apps/7.yaml')
+    assert.deepEqual(body[0].skipped.map((rule: any) => rule.workflow), [`${REF}-old`])
+
+    await db.delete(workflowRules)
+    commit({ '7.yaml': body[0].content })
+    assert.equal(await exchange(), 200)
+    assert.deepEqual(requested, {})
+    assert.equal((await call(GET, FROM_RULES_REPO)).body[0].status, 'already_in_repo')
+  })
+
+  const stored = async (appId: string) => (await db.select().from(githubApps)).find((app) => app.appId === appId)!
+
+  await t.test('a key that KMS refuses stays in the database', async () => {
+    kmsStatus = 403
+    const { body } = await call(POST, FROM_RULES_REPO)
+    assert.deepEqual(body.map((app: any) => app.status), ['already_in_kms', 'failed'])
+    assert.notEqual((await stored('9')).privateKeyEnc, '')
+  })
+
+  await t.test('keys move once, and only for the named owners', async () => {
+    kmsStatus = 200
+    imported.length = 0
+    assert.deepEqual((await call(POST, FROM_RULES_REPO)).body.map((app: any) => app.status), ['already_in_kms', 'moved'])
+    assert.deepEqual((await call(POST, FROM_RULES_REPO)).body.map((app: any) => app.status), ['already_in_kms', 'already_in_kms'])
+    assert.deepEqual(imported, ['github-app-9'])
+    const moved = await stored('9')
+    assert.deepEqual([moved.privateKeyEnc, moved.kmsIssuerId], ['', 'iss_new'])
+    assert.equal((await stored('11')).privateKeyEnc, 'v1.a.b.c')
   })
 })

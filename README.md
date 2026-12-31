@@ -278,9 +278,9 @@ console.log(`Created ${issue.html_url}`)
 
 ## Keys in Vercel KMS
 
-Attach the `vercel/kms` [Vercel Connect](https://vercel.com/docs/connect) connector to this project with permission to create KMS keys. The service uses that connector directly; no connector environment variable is needed. A new app's private key then goes straight into Vercel KMS as `github-app-<app id>`, usable only by this project, and is not kept in the database. The service signs with its own deployment identity, so signing needs no token.
+Attach the `vercel/kms` [Vercel Connect](https://vercel.com/docs/connect) connector to this project with permission to create KMS keys. The service uses that connector directly; no connector environment variable is needed. A new app's private key then goes straight into Vercel KMS as `github-app-<app id>`, usable only by this project in the environment that created it, and is not kept in the database. The service signs with its own deployment identity, so signing needs no token.
 
-If KMS refuses a new key, the key is kept encrypted in the database, because GitHub hands it out only once. The app's page shows where its key is, and **Move key to Vercel KMS** moves it. The stored copy is removed only after GitHub accepts a signature made in KMS. A version of this service without KMS support cannot sign for an app whose key was moved.
+If KMS refuses a new key, the key is kept encrypted in the database, because GitHub hands it out only once. The app's page shows where its key is, and [the migration](#moving-existing-rules-and-keys) moves it. The stored copy is removed only after GitHub accepts a signature made in KMS. A version of this service without KMS support cannot sign for an app whose key was moved.
 
 ## Rules in a repository
 
@@ -313,6 +313,15 @@ workflows:
 - A change applies within about a minute.
 - **Anyone who can push to that branch decides who gets tokens.** Protect it.
 - The app's page shows its current rules as a file, ready to commit.
+
+### Moving existing rules and keys
+
+A workflow on the `RULES_REF` branch of the rules repository, started by hand, can move what is still in the database through `/api/migrate`. Nothing else moves rules or keys. It authenticates with its OIDC token as a Bearer token, like the installation endpoints. `owners` names the accounts whose apps are included.
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /api/migrate?owners=acme` | Returns a rules file for each app that has database rules and no file yet, and says where each app's key is. Rules without repository IDs grant nothing and can't be written to a file, so they are listed under `skipped`. If such a rule also denies a workflow that another rule would allow, the app fails instead, until you complete or delete the rule. |
+| `POST /api/migrate?owners=acme` | Moves each app's key into Vercel KMS. An app that fails keeps its stored key. Safe to run again. If a run was cut off between the import and the check, delete that app's `github-app-<id>` key in KMS first, but only while the app's page still says its key is in the database. |
 
 ## CI smoke URLs
 

@@ -29,7 +29,11 @@ const ownerKey = (app: Pick<AppRow, 'ownerLogin' | 'ownerType'>) => `${app.owner
  */
 export function syncAppOwner(app: AppRow): Promise<AppRow> {
   const hit = recentSyncs.get(app.appId)
-  if (hit && hit.expiresAt > Date.now() && hit.owner === ownerKey(app)) return hit.row
+  if (hit && hit.expiresAt > Date.now() && hit.owner === ownerKey(app)) {
+    // The key may have moved to KMS since, so it always comes from the row just read.
+    const { kmsIssuerId, privateKeyEnc } = app
+    return hit.row.then((row) => ({ ...row, kmsIssuerId, privateKeyEnc }))
+  }
 
   const row = syncAppOwnerNow(app)
   const entry = { row, owner: ownerKey(app), expiresAt: Number.POSITIVE_INFINITY }
