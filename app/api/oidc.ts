@@ -12,6 +12,7 @@ import {
   type ProxyEnv,
   type TokenGrant,
 } from '@/lib/github-app'
+import type { AppKey } from '@/lib/app-key'
 import { matchesWorkflowRef } from '@/lib/workflow-ref'
 import { syncStoredApp } from '@/lib/app-owner-sync'
 
@@ -199,7 +200,7 @@ export function authorizeWorkflow(app: AppConfig, claims: GithubOidcClaims): Aut
 }
 
 export type AuthorizedCaller =
-  | { ok: true; claims: GithubOidcClaims; config: AppConfig; privateKey: string; grant: TokenGrant }
+  | { ok: true; claims: GithubOidcClaims; config: AppConfig; key: AppKey; grant: TokenGrant }
   | { ok: false; response: Response }
 
 /** Verifies the OIDC token for `appId` and applies that app's workflow rules. */
@@ -240,5 +241,5 @@ export async function authorizeCaller(
   if (!resolved) return { ok: false, response: oauthError(400, 'invalid_target', 'Unknown GitHub App') }
   const decision = authorizeWorkflow(resolved.config, claims)
   if (!decision.ok) return deny(decision.reason)
-  return { ok: true, claims, config: resolved.config, privateKey: resolved.privateKey, grant: decision.grant }
+  return { ok: true, claims, config: resolved.config, key: resolved.key, grant: decision.grant }
 }

@@ -15,8 +15,8 @@ export default async function NewAppPage({ searchParams }: { searchParams: Promi
       <div className="flex flex-col gap-2">
         <h1 className="text-2xl font-semibold tracking-tight">Create a GitHub App</h1>
         <p className="text-pretty text-sm leading-relaxed text-muted-foreground">
-          We send GitHub an app manifest. After you confirm on GitHub, its credentials are encrypted and stored here,
-          and you are taken to install the app.
+          We send GitHub an app manifest. After you confirm on GitHub, its private key goes into Vercel KMS, and
+          you are taken to install the app.
         </p>
       </div>
       {error && ERRORS[error] && (

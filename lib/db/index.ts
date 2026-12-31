@@ -5,22 +5,23 @@ import * as schema from './schema'
 export const pool = new Pool({ connectionString: process.env.DATABASE_URL })
 export const db = drizzle(pool, { schema })
 
-let installationsColumn: Promise<void> | undefined
+let schemaReady: Promise<void> | undefined
 
-/** Adds workflow-rule columns introduced after the table. */
-export function ensureInstallationsColumn(): Promise<void> {
-  installationsColumn ??= pool
+/** Adds columns introduced after the tables. Every query on `github_apps` or `workflow_rules` needs it first. */
+export function ensureSchema(): Promise<void> {
+  schemaReady ??= pool
     .query(
       `ALTER TABLE workflow_rules
          ADD COLUMN IF NOT EXISTS installations jsonb,
          ADD COLUMN IF NOT EXISTS callers jsonb,
          ADD COLUMN IF NOT EXISTS all_permissions boolean NOT NULL DEFAULT false,
-         ADD COLUMN IF NOT EXISTS repository_ids jsonb NOT NULL DEFAULT '[]'::jsonb`,
+         ADD COLUMN IF NOT EXISTS repository_ids jsonb NOT NULL DEFAULT '[]'::jsonb;
+       ALTER TABLE github_apps ADD COLUMN IF NOT EXISTS kms_issuer_id text`,
     )
     .then(() => undefined)
     .catch((error: unknown) => {
-      installationsColumn = undefined
+      schemaReady = undefined
       throw error
     })
-  return installationsColumn
+  return schemaReady
 }

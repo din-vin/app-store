@@ -276,6 +276,44 @@ console.log(`Created ${issue.html_url}`)
 - **Debugging:** every token endpoint response includes an `x-trace-id` header. Include it when reporting a failed exchange.
 
 
+## Keys in Vercel KMS
+
+Attach the `vercel/kms` [Vercel Connect](https://vercel.com/docs/connect) connector to this project with permission to create KMS keys. The service uses that connector directly; no connector environment variable is needed. A new app's private key then goes straight into Vercel KMS as `github-app-<app id>`, usable only by this project, and is not kept in the database. The service signs with its own deployment identity, so signing needs no token.
+
+If KMS refuses a new key, the key is kept encrypted in the database, because GitHub hands it out only once. The app's page shows where its key is, and **Move key to Vercel KMS** moves it. The stored copy is removed only after GitHub accepts a signature made in KMS. A version of this service without KMS support cannot sign for an app whose key was moved.
+
+## Rules in a repository
+
+By default the workflow rules are edited on each app's page and stored in the database. To keep them as files, where access changes through commits and pull requests, set:
+
+| Variable | Value |
+| --- | --- |
+| `RULES_REPO` | `owner/repo` that holds the rules. |
+| `RULES_APP_ID` | A GitHub App created in this service and installed on that repository with `contents: read`. |
+| `RULES_REF` | Optional branch. Defaults to `main`. |
+
+`apps/<app id>.yaml` holds all the rules of one app:
+
+```yaml
+name: My app # optional, for readers
+owner: acme # the account that owns the app
+workflows:
+  acme/tools/.github/workflows/visibility.yml@refs/heads/main:
+    repositoryIds: ["123456789"] # which repositories may run it; quote the IDs
+    callers: [acme/caller] # owner (default), "*", or a list
+    installations: "*" # own (default), "*", or a list of accounts
+    repositories: ["*"]
+    permissions:
+      metadata: read
+      administration: write
+```
+
+- A file replaces all of that app's database rules, and its page becomes read-only. An app without a file keeps its database rules, so to deny everything use `workflows: {}` rather than deleting the file.
+- If the repository can't be read, or a file is invalid or names another owner than the app has now, requests are denied. They never fall back to the database rules.
+- A change applies within about a minute.
+- **Anyone who can push to that branch decides who gets tokens.** Protect it.
+- The app's page shows its current rules as a file, ready to commit.
+
 ## CI smoke URLs
 
 OIDC **scenarios run in this repo** (`Sanity` / `sanity-tests` + `scenario-*`). `gh-app-tests` only provides fixture repos:
@@ -306,4 +344,5 @@ Preview deploys need `VERCEL_AUTOMATION_BYPASS_SECRET` for protected Preview URL
 ```bash
 pnpm install
 pnpm dev
+pnpm test
 ```

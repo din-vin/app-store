@@ -14,7 +14,10 @@ export const githubApps = pgTable('github_apps', {
   clientId: text('client_id').notNull(),
   clientSecretEnc: text('client_secret_enc').notNull(),
   webhookSecretEnc: text('webhook_secret_enc'),
+  /** Empty once the key is in Vercel KMS. */
   privateKeyEnc: text('private_key_enc').notNull(),
+  /** Vercel KMS issuer that holds the private key. Null means `privateKeyEnc` holds it. */
+  kmsIssuerId: text('kms_issuer_id'),
   permissions: jsonb('permissions').$type<Permissions>().notNull(),
   presets: jsonb('presets').$type<string[]>().notNull(),
   createdBy: text('created_by').notNull(),

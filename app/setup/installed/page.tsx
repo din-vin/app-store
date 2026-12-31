@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { decryptSecret, secretContext } from '@/lib/crypto'
+import { storedAppKey } from '@/lib/app-key'
 import { createAppJwt } from '@/lib/github-app'
 import { getGithubIdentity, githubGet, listManagedApps } from '@/lib/github-identity'
 
@@ -24,7 +24,7 @@ export default async function InstalledPage({
   let match: { app: (typeof apps)[number]; installation: Installation } | undefined
   for (const app of apps.toReversed()) {
     try {
-      const jwt = await createAppJwt(app.appId, decryptSecret(app.privateKeyEnc, secretContext(app.appId, 'private_key')))
+      const jwt = await createAppJwt(app.appId, storedAppKey(app))
       const installation = await githubGet<Installation>(`/app/installations/${installation_id}`, jwt)
       match = { app, installation }
       break

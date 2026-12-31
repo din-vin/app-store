@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm'
-import { db, ensureInstallationsColumn } from '@/lib/db'
+import { db, ensureSchema } from '@/lib/db'
 import { githubApps, workflowRules } from '@/lib/db/schema'
-import { decryptSecret, secretContext } from '@/lib/crypto'
+import { storedAppKey } from '@/lib/app-key'
 import { createAppJwt, type Permissions } from '@/lib/github-app'
 import { LEVEL_RANK } from '@/lib/presets'
 
@@ -47,11 +47,10 @@ export function syncAppOwner(app: AppRow): Promise<AppRow> {
 }
 
 async function syncAppOwnerNow(app: AppRow): Promise<AppRow> {
-  await ensureInstallationsColumn()
+  await ensureSchema()
 
   try {
-    const privateKey = decryptSecret(app.privateKeyEnc, secretContext(app.appId, 'private_key'))
-    const jwt = await createAppJwt(app.appId, privateKey)
+    const jwt = await createAppJwt(app.appId, storedAppKey(app))
     const res = await fetch('https://api.github.com/app', {
       headers: {
         accept: 'application/vnd.github+json',
@@ -132,6 +131,7 @@ async function grantNewAppPermissions(app: AppRow, live: Permissions | undefined
 /** Refresh one app from GitHub before a token is issued, so a new app permission reaches full-read rules. */
 export async function syncStoredApp(appId: string): Promise<void> {
   if (!/^\d+$/.test(appId)) return
+  await ensureSchema()
   const [app] = await db.select().from(githubApps).where(eq(githubApps.appId, appId))
   if (app) await syncAppOwner(app)
 }

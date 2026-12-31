@@ -44,11 +44,11 @@ export const GET = withErrorHandling(async (req: Request) => {
   setSpanAttributes({ 'gh_proxy.authorized_app_count': authorized.length })
 
   const perApp = await Promise.all(
-    authorized.map(async ({ config, loadPrivateKey, grant }) => {
+    authorized.map(async ({ config, loadKey, grant }) => {
       const appId = config.appId
       try {
         const installations = await withSpan('gh_proxy.list_installations', { 'gh_proxy.app_id': appId }, () =>
-          listInstallations(config, loadPrivateKey(), claims.repository ?? '', grant.installations),
+          listInstallations(config, loadKey(), claims.repository ?? '', grant.installations),
         )
         return installations.map((installation) => listedInstallation(appId, installation))
       } catch (err) {

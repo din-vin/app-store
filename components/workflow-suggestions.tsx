@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { decryptSecret, secretContext } from '@/lib/crypto'
+import { storedAppKey } from '@/lib/app-key'
 import { GithubApiError, getInstallationToken } from '@/lib/github-app'
 import { githubGet } from '@/lib/github-identity'
 import { BASE_PERMISSIONS } from '@/lib/presets'
@@ -19,7 +19,7 @@ async function discoverWorkflows(app: typeof githubApps.$inferSelect): Promise<D
   try {
     token = await getInstallationToken(
       { appId: app.appId, workflows: [], installationOwner: app.ownerLogin },
-      decryptSecret(app.privateKeyEnc, secretContext(app.appId, 'private_key')),
+      storedAppKey(app),
       '',
       { repositories: '*', permissions: BASE_PERMISSIONS, installations: '*' },
     )

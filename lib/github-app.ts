@@ -1,9 +1,11 @@
 import { createPrivateKey } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { sign } from 'hono/utils/jwt/jwt'
-import { db, ensureInstallationsColumn } from '@/lib/db'
+import { db, ensureSchema } from '@/lib/db'
 import { githubApps, workflowRules } from '@/lib/db/schema'
-import { decryptSecret, secretContext } from '@/lib/crypto'
+import { storedAppKey, type AppKey } from '@/lib/app-key'
+import { loadRepoRules, rulesRepo } from '@/lib/rules-repo'
+import { signJwtWithKms } from '@/lib/vercel-kms'
 
 export const DEFAULT_GITHUB_OIDC_ISSUER = 'https://token.actions.githubusercontent.com'
 const GITHUB_API_ORIGIN = 'https://api.github.com'
@@ -168,9 +170,10 @@ export function asCallers(value: unknown, field: string): CallerFilter {
   return value
 }
 
-function asWorkflowRules(value: unknown, field: string): WorkflowRule[] {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length === 0) {
-    throw new ConfigError(`${field} must be a non-empty object keyed by job_workflow_ref`)
+export function asWorkflowRules(value: unknown, field: string, { allowEmpty = false } = {}): WorkflowRule[] {
+  const isObject = value && typeof value === 'object' && !Array.isArray(value)
+  if (!isObject || (!allowEmpty && Object.keys(value).length === 0)) {
+    throw new ConfigError(`${field} must be ${allowEmpty ? 'an' : 'a non-empty'} object keyed by job_workflow_ref`)
   }
   return Object.entries(value as Record<string, unknown>).map(([ref, rule]) => {
     const at = `${field}["${ref}"]`
@@ -252,9 +255,9 @@ function getPrivateKey(env: ProxyEnv, appId: string): string {
 // App lookup: setup UI (database) apps take precedence over GITHUB_APPS env apps
 // ---------------------------------------------------------------------------
 
-export type ResolvedApp = { config: AppConfig; privateKey: string }
+export type ResolvedApp = { config: AppConfig; key: AppKey }
 
-function toWorkflowRule(row: typeof workflowRules.$inferSelect): WorkflowRule {
+export function toWorkflowRule(row: typeof workflowRules.$inferSelect): WorkflowRule {
   return {
     jobWorkflowRef: row.jobWorkflowRef,
     repositoryIds: row.repositoryIds ?? [],
@@ -265,34 +268,51 @@ function toWorkflowRule(row: typeof workflowRules.$inferSelect): WorkflowRule {
   }
 }
 
+/** The app's rules from RULES_REPO, or undefined when it is not configured or has no file for the app. */
+export async function repoRules(
+  app: { appId: string; ownerLogin: string },
+  env: ProxyEnv,
+): Promise<WorkflowRule[] | undefined> {
+  const repo = rulesRepo(env)
+  if (!repo) return undefined
+  return loadRepoRules(repo, app, async () => {
+    const [reader] = await db.select().from(githubApps).where(eq(githubApps.appId, repo.appId))
+    if (!reader) throw new ConfigError(`RULES_APP_ID ${repo.appId} is not a stored GitHub App`)
+    return storedAppKey(reader)
+  })
+}
+
 export async function resolveApp(appId: string, env: ProxyEnv): Promise<ResolvedApp | undefined> {
   if (!/^\d+$/.test(appId)) return undefined
 
-  await ensureInstallationsColumn()
+  await ensureSchema()
   const [app] = await db.select().from(githubApps).where(eq(githubApps.appId, appId))
   if (app) {
-    const rules = await db.select().from(workflowRules).where(eq(workflowRules.appId, appId))
+    const workflows =
+      (await repoRules(app, env)) ??
+      (await db.select().from(workflowRules).where(eq(workflowRules.appId, appId))).map(toWorkflowRule)
     return {
-      config: { appId, workflows: rules.map(toWorkflowRule) },
-      privateKey: decryptSecret(app.privateKeyEnc, secretContext(appId, 'private_key')),
+      config: { appId, workflows },
+      key: storedAppKey(app),
     }
   }
 
   if (env.GITHUB_APPS) {
     const config = loadApps(env).get(appId)
-    if (config) return { config, privateKey: getPrivateKey(env, appId) }
+    if (config) return { config, key: { pem: getPrivateKey(env, appId) } }
   }
   return undefined
 }
 
-export type LazyResolvedApp = { config: AppConfig; loadPrivateKey: () => string }
+export type LazyResolvedApp = { config: AppConfig; loadKey: () => AppKey }
 
 /**
- * Every configured app in a fixed two queries regardless of app count. Private keys are
- * decrypted only on demand, so callers can authorize first and skip work for denied apps.
+ * Every configured app in a fixed two queries regardless of app count. An app whose rules file cannot be
+ * used gets no rules, so it is denied without blocking the others. Private keys are decrypted only on
+ * demand, so callers can authorize first and skip work for denied apps.
  */
 export async function loadAllApps(env: ProxyEnv): Promise<LazyResolvedApp[]> {
-  await ensureInstallationsColumn()
+  await ensureSchema()
   const [appRows, ruleRows] = await Promise.all([db.select().from(githubApps), db.select().from(workflowRules)])
 
   const rulesByApp = new Map<string, WorkflowRule[]>()
@@ -303,15 +323,25 @@ export async function loadAllApps(env: ProxyEnv): Promise<LazyResolvedApp[]> {
   }
 
   const apps = new Map<string, LazyResolvedApp>()
-  for (const app of appRows) {
+  const workflows = await Promise.all(
+    appRows.map(async (app) => {
+      try {
+        return (await repoRules(app, env)) ?? rulesByApp.get(app.appId) ?? []
+      } catch (error) {
+        console.error('[gh-proxy] rules unavailable for app', app.appId, error instanceof Error ? error.message : error)
+        return []
+      }
+    }),
+  )
+  for (const [index, app] of appRows.entries()) {
     apps.set(app.appId, {
-      config: { appId: app.appId, workflows: rulesByApp.get(app.appId) ?? [] },
-      loadPrivateKey: () => decryptSecret(app.privateKeyEnc, secretContext(app.appId, 'private_key')),
+      config: { appId: app.appId, workflows: workflows[index] },
+      loadKey: () => storedAppKey(app),
     })
   }
   if (env.GITHUB_APPS) {
     for (const [appId, config] of loadApps(env)) {
-      if (!apps.has(appId)) apps.set(appId, { config, loadPrivateKey: () => getPrivateKey(env, appId) })
+      if (!apps.has(appId)) apps.set(appId, { config, loadKey: () => ({ pem: getPrivateKey(env, appId) }) })
     }
   }
   return [...apps.values()].sort((a, b) => Number(a.config.appId) - Number(b.config.appId))
@@ -338,9 +368,11 @@ function toPkcs8(appId: string, pem: string): string {
   return converted
 }
 
-export async function createAppJwt(appId: string, privateKeyPem: string): Promise<string> {
+export async function createAppJwt(appId: string, key: AppKey): Promise<string> {
   const now = Math.floor(Date.now() / 1000)
-  return sign({ iat: now - 60, exp: now + 9 * 60, iss: appId }, toPkcs8(appId, privateKeyPem), 'RS256')
+  const claims = { iat: now - 60, exp: now + 9 * 60, iss: appId }
+  if ('kmsIssuerId' in key) return signJwtWithKms(key.kmsIssuerId, claims)
+  return sign(claims, toPkcs8(appId, key.pem), 'RS256')
 }
 
 async function githubFetch(path: string, appJwt: string, init: RequestInit = {}): Promise<Response> {
@@ -513,11 +545,11 @@ function isInstallationAllowed(
 /** Installations the workflow may list and request tokens for. */
 export async function listInstallations(
   app: AppConfig,
-  privateKeyPem: string,
+  key: AppKey,
   callerRepository: string,
   filter: InstallationFilter,
 ): Promise<Installation[]> {
-  const appJwt = await createAppJwt(app.appId, privateKeyPem)
+  const appJwt = await createAppJwt(app.appId, key)
   const all: Installation[] = []
   for (let page = 1; page <= 10; page++) {
     const batch = await githubJson<GithubInstallation[]>(`/app/installations?per_page=100&page=${page}`, appJwt)
@@ -566,16 +598,16 @@ function permissionsKey(permissions: Permissions | '*'): string {
 /** Returns a (cached) installation access token for the app with the given grant. */
 export async function getInstallationToken(
   app: AppConfig,
-  privateKeyPem: string,
+  key: AppKey,
   callerRepository: string,
   grant: TokenGrant,
 ): Promise<string> {
-  return (await getInstallationAccessToken(app, privateKeyPem, callerRepository, grant)).token
+  return (await getInstallationAccessToken(app, key, callerRepository, grant)).token
 }
 
 export async function getInstallationAccessToken(
   app: AppConfig,
-  privateKeyPem: string,
+  key: AppKey,
   callerRepository: string,
   grant: TokenGrant,
   requestedInstallationId?: number,
@@ -588,7 +620,7 @@ export async function getInstallationAccessToken(
     permissionsKey(grant.permissions),
   ].join(':')
 
-  const appJwt = await createAppJwt(app.appId, privateKeyPem)
+  const appJwt = await createAppJwt(app.appId, key)
   // Authorize the installation before any cache hit so a cached token never outlives a rule or pin change.
   const candidate = requestedInstallationId ?? (await resolveInstallationId(app, appJwt, callerRepository))
   const installationId = await verifyInstallationId(
