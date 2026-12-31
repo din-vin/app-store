@@ -1,8 +1,9 @@
 import { cache } from 'react'
+import { headers } from 'next/headers'
 import { notFound, redirect } from 'next/navigation'
 import { eq } from 'drizzle-orm'
-import { auth0 } from '@/lib/auth0'
-import { getGithubTokenForAuth0User } from '@/lib/auth0-management'
+import { getAuth, isSignInConfigured } from '@/lib/auth'
+import { forgetGithubUserToken, getGithubUserToken, isSameGithubUser } from '@/lib/github-user-token'
 import { db, ensureSchema } from '@/lib/db'
 import { githubApps } from '@/lib/db/schema'
 import { githubGet } from '@/lib/github-api'
@@ -16,7 +17,15 @@ const GITHUB_HEADERS = {
 
 export { githubGet }
 
-export const getSession = cache(async () => auth0.getSession())
+export const getSession = cache(async () => {
+  const requestHeaders = await headers()
+  // The public pages show who is signed in, and must keep working where sign-in is not set up.
+  if (!isSignInConfigured()) return null
+  return getAuth().api.getSession({ headers: requestHeaders })
+})
+
+/** Same form as the IDs already stored in the database. */
+export const userIdOf = (githubUserId: number | string) => `github|${githubUserId}`
 
 export type GithubIdentity = {
   userId: string
@@ -184,24 +193,35 @@ async function confirmStoredOrgAdmins(token: string, already: Set<string>): Prom
 /** Signed-in user's GitHub login and admin orgs, verified live against GitHub. */
 export const getGithubIdentity = cache(async (): Promise<GithubIdentity> => {
   const session = await getSession()
-  if (!session?.user) redirect('/sign-in')
-  const userId = session.user.sub
+  if (!session) redirect('/sign-in')
+  const subject = session.user.connectSubject
 
   let accessToken: string | undefined
   try {
-    accessToken = await getGithubTokenForAuth0User(userId)
+    accessToken = await getGithubUserToken(subject)
   } catch (error) {
     console.error('[setup] unable to load GitHub access token', error)
+    redirect('/sign-in?error=github')
   }
-  if (!accessToken) redirect('/sign-in?error=github')
+  if (!accessToken) redirect('/auth/github')
 
-  let me: { login: string; avatar_url: string }
+  let me: { id: number; login: string; avatar_url: string }
   try {
-    me = await githubGet<{ login: string; avatar_url: string }>('/user', accessToken)
+    me = await githubGet<{ id: number; login: string; avatar_url: string }>('/user', accessToken)
   } catch (error) {
-    if (error instanceof Error && /\b401\b/.test(error.message)) redirect('/sign-in?error=github')
+    if (error instanceof Error && /\b401\b/.test(error.message)) {
+      forgetGithubUserToken(subject)
+      redirect('/sign-in?error=github')
+    }
     throw error
   }
+  if (!isSameGithubUser(subject, me.id)) {
+    console.error('[setup] the GitHub token belongs to someone other than the signed-in person', {
+      subjectIsNumeric: /^\d+$/.test(subject),
+    })
+    redirect('/sign-in?error=github')
+  }
+  const userId = userIdOf(me.id)
   const orgs = await loadAdminOrgs(accessToken)
   const known = new Set(orgs.adminOrgs.map((org) => org.toLowerCase()))
   const confirmed = await confirmStoredOrgAdmins(accessToken, known)

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { and, eq, gt } from 'drizzle-orm'
-import { auth0 } from '@/lib/auth0'
+import { getSession, userIdOf } from '@/lib/github-identity'
 import { db, ensureSchema } from '@/lib/db'
 import { githubApps, manifestStates } from '@/lib/db/schema'
 import { encryptSecret, secretContext } from '@/lib/crypto'
@@ -30,12 +30,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL(`/apps/new?error=${error}`, request.url))
   }
 
-  const session = await auth0.getSession()
-  if (!session?.user) {
+  const session = await getSession()
+  if (!session) {
     setSpanAttributes({ 'setup.outcome': 'unauthenticated' })
     return NextResponse.redirect(new URL('/sign-in', request.url))
   }
-  const userId = session.user.sub
+  const userId = userIdOf(session.user.connectSubject)
   setSpanAttributes({ 'enduser.id': userId })
 
   const code = request.nextUrl.searchParams.get('code') ?? ''
