@@ -37,7 +37,7 @@ permissions:
   pull-requests: read
 
 env:
-  PROD_TOKEN_ENDPOINT: https://github-app-manager.vercel.app/api/token
+  PROD_TOKEN_ENDPOINT: https://github-app-store.vercel.app/api/token
   PROD_AUDIENCE: https://github-app-manager.vercel.app
   PROD_APP_ID: "6220512" # own-gh-logger / gh-logger-local (present in production DB)
   EXPECTED_SCOPE: "metadata:read"

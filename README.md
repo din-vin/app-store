@@ -69,8 +69,8 @@ Inputs:
 | `installation-id` | no | the calling repository's installation | Installation to issue the token for. Not used by `installations`. |
 | `permissions` | no | the rule's permissions | `all` asks for every permission the installation has. It is refused unless the rule grants them all. Not used by `installations`. |
 | `result-encoding` | no | `json` | `nodejs` only. How `result` is encoded: `json` or `string`. |
-| `token-endpoint` | no | `https://github-app-manager.vercel.app/api/token` | Token exchange endpoint. |
-| `audience` | no | origin of `token-endpoint` | The OIDC token's `aud`. |
+| `token-endpoint` | no | this service | Token exchange endpoint. |
+| `audience` | no | origin of `token-endpoint` | The OIDC token's `aud`. If you set `token-endpoint` to `https://github-app-store.vercel.app/api/token`, set this to `https://github-app-manager.vercel.app`. |
 | `protection-bypass` | no | | Vercel protection bypass secret, for protected preview deployments. Not used by `installations`. |
 
 ### gh CLI
@@ -129,7 +129,7 @@ Outputs the token, masked in logs. Pass it only to the steps that need it.
 
 ### Installations
 
-Lists the installations the workflow may get tokens for, across every app or, with `app-id`, for one app. Set `token-endpoint` and `audience` as below, because this action does not follow the redirect from the default address.
+Lists the installations the workflow may get tokens for, across every app or, with `app-id`, for one app. `v0.1.0` needs `token-endpoint` and `audience` set as below, because its default address only redirects. Later versions don't.
 
 This runs one job per installation:
 
@@ -374,7 +374,7 @@ workflows:
     callers: [acme/caller] # owner (default), "*", or a list
     installations: "*" # own (default), "*", or a list of accounts
     repositories: ["*"]
-    permissions:
+    permissions: # or "*" for every permission the installation has
       metadata: read
       administration: write
 ```
